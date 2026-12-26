@@ -7,15 +7,19 @@
     lessonNotes: 'sh_lesson_notes_v1',
     theme: 'sh_theme_v1',
     accent: 'sh_accent_v1',
-    lastLessonId: 'sh_last_lesson_v1'
+    lastLessonId: 'sh_last_lesson_v1',
+    geminiKey: 'sh_gemini_api_key_v2',
+    geminiModel: 'sh_gemini_model_v2'
   };
+
+  const DEFAULT_MODEL = 'gemini-3.6-flash';
 
   const STOPWORDS = new Set([
     'a','an','the','and','or','but','if','then','else','when','while','where','which','that','this','these','those',
     'is','am','are','was','were','be','been','being','have','has','had','do','does','did','will','would','shall','should',
     'can','could','may','might','must','to','of','in','on','at','for','with','from','by','about','into','through','over',
     'after','before','between','under','again','further','once','here','there','all','any','both','each','few','more',
-    'most','other','some','such','no','nor','not','only','own','same','so','than','too','very','just','now','also','very',
+    'most','other','some','such','no','nor','not','only','own','same','so','than','too','very','just','now','also',
     'it','its','he','him','his','she','her','they','them','their','we','us','our','you','your','i','me','my','as','up','out'
   ]);
 
@@ -25,7 +29,9 @@
   let currentAccent = localStorage.getItem(STORAGE_KEYS.accent) || 'en-GB';
   let currentLessonId = localStorage.getItem(STORAGE_KEYS.lastLessonId) || 'vietnam-boom-5-years';
   let currentLevel = 0;
+  let currentTab = 'transcript';
   let editingLessonId = null;
+  let pendingAiData = null; // { mindmap, mindmapTakeaway, vocab }
 
   // YouTube Player State
   let ytApiReady = false;
@@ -34,12 +40,14 @@
   let ytSyncTimer = null;
   let activeLineIdx = -1;
   let loopLineIdx = -1;
+  let autoPauseEnabled = false;
+  let lastAutoPausedLineIdx = -1;
   let lastTooltipData = { term: '', meaning: '' };
 
   const synth = window.speechSynthesis;
   const audioEl = document.getElementById('main-audio');
 
-  // --- Helpers ---
+  // --- Storage & Utility Helpers ---
   function loadJSON(key, fallback) {
     try {
       const raw = localStorage.getItem(key);
@@ -48,11 +56,15 @@
       return fallback;
     }
   }
-
   function saveJSON(key, val) {
     localStorage.setItem(key, JSON.stringify(val));
   }
-
+  function getGeminiKey() {
+    return (localStorage.getItem(STORAGE_KEYS.geminiKey) || '').trim();
+  }
+  function getGeminiModel() {
+    return (localStorage.getItem(STORAGE_KEYS.geminiModel) || DEFAULT_MODEL).trim();
+  }
   function escapeHtml(str) {
     return String(str ?? '')
       .replace(/&/g, '&amp;')
@@ -61,11 +73,9 @@
       .replace(/"/g, '&quot;')
       .replace(/'/g, '&#39;');
   }
-
   function getAllLessons() {
     return [...customLessons, ...(window.DEFAULT_LESSONS || [])];
   }
-
   function getLessonById(id) {
     return getAllLessons().find(l => l.id === id) || (window.DEFAULT_LESSONS || [])[0];
   }
@@ -80,7 +90,7 @@
     toastTimer = setTimeout(() => {
       el.classList.add('opacity-0', 'translate-y-3', 'pointer-events-none');
       el.classList.remove('opacity-100', 'translate-y-0');
-    }, 2600);
+    }, 2800);
   }
 
   function formatTime(sec) {
@@ -94,11 +104,13 @@
   }
 
   function parseTimeStr(str) {
-    const cleaned = str.trim().replace(',', '.');
+    const cleaned = String(str || '').trim().replace(',', '.');
+    if (!cleaned) return null;
     const parts = cleaned.split(':').map(Number);
     if (parts.some(Number.isNaN)) return null;
     if (parts.length === 3) return parts[0] * 3600 + parts[1] * 60 + parts[2];
     if (parts.length === 2) return parts[0] * 60 + parts[1];
+    if (parts.length === 1) return parts[0];
     return null;
   }
 
@@ -124,7 +136,6 @@
     const text = (raw || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n').trim();
     if (!text) return [];
 
-    // 1. Detect SRT or WebVTT timestamp ranges
     if (/-->/.test(text)) {
       const cleaned = text.replace(/^WEBVTT.*$/im, '');
       const blocks = cleaned.split(/\n\s*\n/);
@@ -135,12 +146,7 @@
         if (tsIdx === -1) continue;
         const startStr = lines[tsIdx].split('-->')[0].trim().split(' ')[0];
         const sec = parseTimeStr(startStr);
-        const content = lines
-          .slice(tsIdx + 1)
-          .join(' ')
-          .replace(/<[^>]+>/g, '')
-          .replace(/\s+/g, ' ')
-          .trim();
+        const content = lines.slice(tsIdx + 1).join(' ').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
         if (content && (items.length === 0 || items[items.length - 1].text !== content)) {
           items.push({ time: sec, text: content });
         }
@@ -149,15 +155,9 @@
     }
 
     const lines = text.split('\n').map(l => l.trim()).filter(Boolean);
-
-    // 2. Detect YouTube alternating lines: "0:12" followed by "Hello world"
     const tsOnlyRe = /^\[?\(?\d{1,2}:\d{2}(?::\d{2})?\)?\]?$/;
     const inlineTsRe = /^\[?\(?(\d{1,2}:\d{2}(?::\d{2})?)\)?\]?\s+(.+)$/;
-
-    let tsCount = 0;
-    for (const l of lines) {
-      if (tsOnlyRe.test(l) || inlineTsRe.test(l)) tsCount++;
-    }
+    const tsCount = lines.filter(l => tsOnlyRe.test(l) || inlineTsRe.test(l)).length;
 
     if (tsCount >= 1) {
       const items = [];
@@ -184,15 +184,17 @@
       if (items.length > 0) return items;
     }
 
-    // 3. Plain text fallback (paragraphs / sentences)
-    return text
-      .split(/\n+/)
-      .map(p => p.trim())
-      .filter(Boolean)
-      .map(p => ({ time: null, text: p }));
+    return text.split(/\n+/).map(p => p.trim()).filter(Boolean).map(p => ({ time: null, text: p }));
   }
 
-  // Deterministic hash so blur levels stay consistent for every word
+  function formatLinesToRaw(lines) {
+    return (lines || []).map(l => (l.time !== null && l.time !== undefined)
+      ? `${formatTime(l.time)} ${l.text}`
+      : l.text
+    ).join('\n');
+  }
+
+  // Deterministic Active Recall mask
   function hashWord(seed) {
     let h = 2166136261;
     for (let i = 0; i < seed.length; i++) {
@@ -209,7 +211,6 @@
       if (/^\s+$/.test(tok)) return tok;
       const core = tok.replace(/^[^a-zA-Z0-9']+|[^a-zA-Z0-9']+$/g, '');
       if (!core) return escapeHtml(tok);
-
       const lower = core.toLowerCase();
       const isStop = STOPWORDS.has(lower);
       const bucket = hashWord(`${lineIdx}:${wordPos}:${lower}`);
@@ -223,20 +224,35 @@
       } else if (bucket < 80) {
         cls = 'blank-3';
       }
-
-      if (!cls) return escapeHtml(tok);
-      return `<span class="${cls}">${escapeHtml(tok)}</span>`;
+      return cls ? `<span class="${cls}">${escapeHtml(tok)}</span>` : escapeHtml(tok);
     }).join('');
   }
 
-  // --- Theme & Accent ---
-  function initTheme() {
+  // --- Theme, Accent & API Status ---
+  function initThemeAndStatus() {
     const saved = localStorage.getItem(STORAGE_KEYS.theme);
     const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
     const isDark = saved ? saved === 'dark' : prefersDark;
     document.documentElement.classList.toggle('dark', isDark);
     document.getElementById('theme-btn').textContent = isDark ? '☀️' : '🌙';
     document.getElementById('voice-accent').value = currentAccent;
+    updateApiStatusBadge();
+  }
+
+  function updateApiStatusBadge() {
+    const hasKey = Boolean(getGeminiKey());
+    const btn = document.getElementById('api-status-btn');
+    const dot = document.getElementById('api-dot');
+    const label = document.getElementById('api-status-label');
+    if (hasKey) {
+      btn.className = 'px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 transition-colors flex items-center gap-1.5';
+      dot.className = 'w-2 h-2 rounded-full bg-emerald-500';
+      label.textContent = 'Gemini Ready';
+    } else {
+      btn.className = 'px-2.5 py-1.5 rounded-lg text-xs font-semibold border border-amber-200 dark:border-amber-900 bg-amber-50 dark:bg-amber-950/40 text-amber-700 dark:text-amber-300 transition-colors flex items-center gap-1.5';
+      dot.className = 'w-2 h-2 rounded-full bg-amber-400';
+      label.textContent = 'Cài Gemini Key';
+    }
   }
 
   window.toggleTheme = function () {
@@ -259,7 +275,29 @@
     bd.classList.toggle('hidden', !open);
   };
 
-  // --- Sidebar Rendering ---
+  // --- Tabs (Transcript / Mindmap / Vocab) ---
+  window.switchTab = function (tab) {
+    currentTab = tab;
+    const panels = {
+      transcript: document.getElementById('transcript-panel'),
+      mindmap: document.getElementById('mindmap-panel'),
+      vocab: document.getElementById('vocab-panel')
+    };
+    Object.entries(panels).forEach(([k, el]) => {
+      el.classList.toggle('hidden', k !== tab);
+    });
+    document.getElementById('recall-strip').classList.toggle('hidden', tab !== 'transcript');
+
+    ['transcript', 'mindmap', 'vocab'].forEach(k => {
+      const btn = document.getElementById(`tab-${k}`);
+      const active = k === tab;
+      btn.className = active
+        ? 'tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all bg-slate-900 dark:bg-indigo-600 text-white shadow-sm flex items-center gap-1'
+        : 'tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1';
+    });
+  };
+
+  // --- Sidebar ---
   window.renderSidebar = function () {
     const q = (document.getElementById('search-input').value || '').toLowerCase().trim();
     const customBox = document.getElementById('custom-lessons-list');
@@ -273,10 +311,10 @@
 
     const makeItem = (l) => {
       const active = l.id === currentLessonId;
-      const icon = l.mediaType === 'youtube' ? '▶️' : '🎧';
+      const icon = l.mediaType === 'youtube' ? (l.aiGenerated ? '✨' : '▶️') : '🎧';
       return `
         <button onclick="selectLesson('${escapeHtml(l.id)}')"
-          class="w-full text-left px-3 py-2.5 rounded-xl transition-all flex items-start gap-2.5 ${
+          class="w-full text-left px-3 py-2 rounded-xl transition-all flex items-start gap-2.5 ${
             active
               ? 'bg-indigo-600 text-white shadow-sm shadow-indigo-500/20'
               : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-200'
@@ -284,20 +322,20 @@
           <span class="text-sm mt-0.5 flex-none">${icon}</span>
           <div class="min-w-0 flex-1">
             <p class="text-xs font-semibold truncate">${escapeHtml(l.title)}</p>
-            <p class="text-[10px] truncate mt-0.5 ${active ? 'text-indigo-100' : 'text-slate-400 dark:text-slate-500'}">${escapeHtml(l.category || (l.mediaType === 'youtube' ? 'YouTube' : 'Audio'))}</p>
+            <p class="text-[10px] truncate mt-0.5 ${active ? 'text-indigo-100' : 'text-slate-400 dark:text-slate-500'}">${escapeHtml(l.category || 'YouTube Study')}</p>
           </div>
         </button>
       `;
     };
 
-    const filteredCustom = customLessons.filter(match);
-    customBox.innerHTML = filteredCustom.length
-      ? filteredCustom.map(makeItem).join('')
-      : `<p class="px-3 py-2 text-[11px] text-slate-400 dark:text-slate-500 italic">Chưa có video nào. Bấm "+ Thêm Video YouTube bất kỳ" ở trên!</p>`;
+    const fCustom = customLessons.filter(match);
+    customBox.innerHTML = fCustom.length
+      ? fCustom.map(makeItem).join('')
+      : `<p class="px-3 py-2 text-[11px] text-slate-400 dark:text-slate-500 italic">Chưa có video nào. Bấm "✨ Thêm Video YouTube" để Gemini tự bóc transcript!</p>`;
 
-    const filteredBuiltin = (window.DEFAULT_LESSONS || []).filter(match);
-    builtinBox.innerHTML = filteredBuiltin.length
-      ? filteredBuiltin.map(makeItem).join('')
+    const fBuiltin = (window.DEFAULT_LESSONS || []).filter(match);
+    builtinBox.innerHTML = fBuiltin.length
+      ? fBuiltin.map(makeItem).join('')
       : `<p class="px-3 py-2 text-[11px] text-slate-400 italic">Không tìm thấy bài phù hợp.</p>`;
   };
 
@@ -315,7 +353,7 @@
       ytPendingVideoId = videoId;
       return;
     }
-    if (ytPlayer && typeof ytPlayer.loadVideoById === 'function') {
+    if (ytPlayer && typeof ytPlayer.cueVideoById === 'function') {
       ytPlayer.cueVideoById(videoId);
       updateYtRateUI(1);
       startYtSync();
@@ -336,47 +374,57 @@
     ytSyncTimer = setInterval(() => {
       const lesson = getLessonById(currentLessonId);
       if (!lesson || lesson.mediaType !== 'youtube' || !ytPlayer || typeof ytPlayer.getCurrentTime !== 'function') return;
+      const state = typeof ytPlayer.getPlayerState === 'function' ? ytPlayer.getPlayerState() : 0;
       const t = ytPlayer.getCurrentTime();
       const lines = lesson.lines || [];
       if (!lines.length) return;
 
-      // Handle single-line shadowing loop
+      // Single-line loop
       if (loopLineIdx >= 0 && lines[loopLineIdx] && lines[loopLineIdx].time !== null) {
         const start = lines[loopLineIdx].time;
         const end = (lines[loopLineIdx + 1] && lines[loopLineIdx + 1].time !== null)
           ? lines[loopLineIdx + 1].time
           : start + 6;
-        if (t >= end - 0.15) {
+        if (state === 1 && t >= end - 0.15) {
           ytPlayer.seekTo(start, true);
           return;
         }
       }
 
-      // Highlight current line
+      // Compute current active line
       let idx = -1;
       for (let i = 0; i < lines.length; i++) {
         if (lines[i].time !== null && t >= lines[i].time - 0.1) idx = i;
       }
+
+      // Auto-pause at end of each line for shadowing
+      if (autoPauseEnabled && loopLineIdx === -1 && state === 1 && activeLineIdx >= 0 && idx > activeLineIdx && lastAutoPausedLineIdx !== activeLineIdx) {
+        lastAutoPausedLineIdx = activeLineIdx;
+        ytPlayer.pauseVideo();
+        showToast('⏸ Dừng để bạn nhại lại câu vừa nghe! Bấm Space/Play để tiếp tục.');
+        return;
+      }
+
       if (idx !== activeLineIdx) {
         activeLineIdx = idx;
+        if (idx !== lastAutoPausedLineIdx) lastAutoPausedLineIdx = -1;
         document.querySelectorAll('.transcript-line').forEach(el => {
-          const i = Number(el.dataset.idx);
-          el.classList.toggle('active-line', i === activeLineIdx);
+          el.classList.toggle('active-line', Number(el.dataset.idx) === activeLineIdx);
         });
         const activeEl = document.querySelector(`.transcript-line[data-idx="${activeLineIdx}"]`);
-        if (activeEl) {
+        if (activeEl && currentTab === 'transcript') {
           activeEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
         }
       }
-    }, 250);
+    }, 200);
   }
 
   function updateYtRateUI(rate) {
     document.querySelectorAll('.yt-rate-btn').forEach(btn => {
       const match = Number(btn.dataset.rate) === Number(rate);
       btn.className = match
-        ? 'yt-rate-btn px-2 py-1 text-xs rounded-md border border-indigo-500 bg-indigo-50 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-bold'
-        : 'yt-rate-btn px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900';
+        ? 'yt-rate-btn px-1.5 py-0.5 text-[11px] rounded border border-indigo-500 bg-indigo-50 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-bold'
+        : 'yt-rate-btn px-1.5 py-0.5 text-[11px] rounded border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800';
     });
   }
 
@@ -384,9 +432,7 @@
   window.setPlaybackRate = function (rate) {
     const lesson = getLessonById(currentLessonId);
     if (lesson.mediaType === 'youtube') {
-      if (ytPlayer && typeof ytPlayer.setPlaybackRate === 'function') {
-        ytPlayer.setPlaybackRate(Number(rate));
-      }
+      if (ytPlayer && typeof ytPlayer.setPlaybackRate === 'function') ytPlayer.setPlaybackRate(Number(rate));
       updateYtRateUI(rate);
     } else {
       audioEl.playbackRate = Number(rate);
@@ -399,6 +445,7 @@
     const lesson = getLessonById(currentLessonId);
     if (lesson.mediaType === 'youtube') {
       if (ytPlayer && typeof ytPlayer.getCurrentTime === 'function') {
+        lastAutoPausedLineIdx = -1;
         ytPlayer.seekTo(Math.max(0, ytPlayer.getCurrentTime() + delta), true);
       }
     } else {
@@ -410,8 +457,7 @@
     const lesson = getLessonById(currentLessonId);
     if (lesson.mediaType === 'youtube') {
       if (!ytPlayer || typeof ytPlayer.getPlayerState !== 'function') return;
-      const state = ytPlayer.getPlayerState();
-      if (state === 1) ytPlayer.pauseVideo();
+      if (ytPlayer.getPlayerState() === 1) ytPlayer.pauseVideo();
       else ytPlayer.playVideo();
     } else {
       if (audioEl.paused) audioEl.play();
@@ -419,9 +465,26 @@
     }
   };
 
+  window.replayActiveLine = function () {
+    const idx = activeLineIdx >= 0 ? activeLineIdx : 0;
+    jumpToLine(idx);
+  };
+
+  window.toggleAutoPause = function () {
+    autoPauseEnabled = !autoPauseEnabled;
+    lastAutoPausedLineIdx = -1;
+    const btn = document.getElementById('auto-pause-btn');
+    btn.className = autoPauseEnabled
+      ? 'px-2.5 py-1.5 rounded-lg text-[11px] font-bold border border-indigo-500 bg-indigo-50 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 transition-colors'
+      : 'px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 transition-colors';
+    btn.textContent = autoPauseEnabled ? '⏸ Tự dừng: BẬT' : '⏸ Tự dừng cuối câu';
+    showToast(autoPauseEnabled ? 'Đã bật tự dừng sau mỗi câu để bạn nhại!' : 'Đã tắt tự dừng cuối câu.');
+  };
+
   window.jumpToLine = function (idx) {
     const lesson = getLessonById(currentLessonId);
     if (!lesson.lines || !lesson.lines[idx] || lesson.lines[idx].time === null) return;
+    lastAutoPausedLineIdx = -1;
     if (ytPlayer && typeof ytPlayer.seekTo === 'function') {
       ytPlayer.seekTo(lesson.lines[idx].time, true);
       ytPlayer.playVideo();
@@ -439,7 +502,7 @@
       el.classList.toggle('loop-line', Number(el.dataset.idx) === loopLineIdx);
     });
     jumpToLine(idx);
-    showToast('🔁 Đang lặp lại đúng câu này — bấm "Tắt" để dừng lặp');
+    showToast('🔁 Đang lặp lại câu này — bấm "Tắt lặp" để dừng');
   };
 
   window.clearLoop = function () {
@@ -448,22 +511,24 @@
     document.querySelectorAll('.transcript-line').forEach(el => el.classList.remove('loop-line'));
   };
 
-  // --- Render Active Lesson ---
+  // --- Select & Render Lesson ---
   window.selectLesson = function (id) {
     currentLessonId = id;
     localStorage.setItem(STORAGE_KEYS.lastLessonId, id);
     clearLoop();
     activeLineIdx = -1;
+    lastAutoPausedLineIdx = -1;
 
     const lesson = getLessonById(id);
     if (!lesson) return;
 
+    document.getElementById('topbar-lesson-title').textContent = lesson.title;
     document.getElementById('lesson-category').textContent = lesson.category || 'English Study';
     document.getElementById('lesson-accent').textContent = lesson.accentLabel ? `• ${lesson.accentLabel}` : '';
+    document.getElementById('lesson-ai-badge').classList.toggle('hidden', !lesson.aiGenerated);
     document.getElementById('lesson-title').textContent = lesson.title;
-    document.getElementById('lesson-subtitle').textContent = lesson.subtitle || (lesson.mediaType === 'youtube' ? 'YouTube Shadowing Lesson' : '');
+    document.getElementById('lesson-subtitle').textContent = lesson.subtitle || '';
 
-    // Action buttons
     const srcLink = document.getElementById('source-yt-link');
     const ytHref = lesson.sourceUrl || (lesson.videoId ? `https://www.youtube.com/watch?v=${lesson.videoId}` : '');
     if (ytHref) {
@@ -475,7 +540,6 @@
     document.getElementById('edit-lesson-btn').classList.toggle('hidden', !!lesson.builtIn);
     document.getElementById('delete-lesson-btn').classList.toggle('hidden', !!lesson.builtIn);
 
-    // Media engine toggle
     const audioBox = document.getElementById('audio-player-box');
     const ytBox = document.getElementById('youtube-player-box');
     if (lesson.mediaType === 'youtube') {
@@ -491,7 +555,6 @@
       audioEl.playbackRate = Number(document.getElementById('audio-speed-control').value) || 1;
     }
 
-    // Infographic
     const infoPanel = document.getElementById('infographic-panel');
     if (lesson.infographic) {
       document.getElementById('info-title').textContent = lesson.infographic.title;
@@ -506,6 +569,7 @@
     renderMindmap(lesson);
     renderVocab(lesson);
     setLevel(currentLevel);
+    switchTab(currentTab);
     renderSidebar();
     toggleSidebar(false);
   };
@@ -524,26 +588,26 @@
         <div class="text-center py-10 space-y-3">
           <p class="text-4xl">📝</p>
           <p class="font-bold text-slate-800 dark:text-slate-100">Video này chưa có transcript</p>
-          <p class="text-sm text-slate-500 dark:text-slate-400 max-w-md mx-auto">Bấm "✏️ Sửa transcript" ở góc trên để dán phụ đề từ YouTube (nút Show transcript) hoặc tải lên file <code class="font-mono">.srt/.vtt</code>.</p>
-          <button onclick="openEditModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-sm font-semibold">＋ Dán Transcript ngay</button>
+          <p class="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">Bấm nút bên dưới để dùng <strong>Gemini AI tự lấy transcript</strong> hoặc dán phụ đề thủ công.</p>
+          <button onclick="openEditModal()" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">✨ Lấy / Dán Transcript</button>
         </div>
       `;
       return;
     }
 
     panel.innerHTML = lines.map((line, i) => `
-      <div class="transcript-line flex items-start gap-3 px-3 py-2 rounded-xl" data-idx="${i}">
-        ${line.time !== null ? `
+      <div class="transcript-line flex items-start gap-2.5 px-2.5 py-2 rounded-xl" data-idx="${i}">
+        ${line.time !== null && line.time !== undefined ? `
           <div class="flex flex-col items-center gap-1 flex-none pt-0.5">
             <button onclick="jumpToLine(${i})" title="Tua tới ${formatTime(line.time)}"
-              class="text-[11px] font-mono font-semibold px-2 py-0.5 rounded-md bg-slate-100 dark:bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-600 dark:text-slate-300 transition-colors">
+              class="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-600 dark:text-slate-300 transition-colors">
               ${formatTime(line.time)}
             </button>
             <button onclick="toggleLoopLine(${i})" title="Lặp câu này để Shadowing"
               class="text-[11px] text-slate-400 hover:text-amber-500 transition-colors leading-none">🔁</button>
           </div>
         ` : ''}
-        <p class="flex-1 text-base leading-relaxed">${renderMaskedLine(line.text, i)}</p>
+        <p class="flex-1 text-[15px] leading-relaxed">${renderMaskedLine(line.text, i)}</p>
       </div>
     `).join('');
 
@@ -554,7 +618,6 @@
     container.querySelectorAll('.blank-1, .blank-2, .blank-3').forEach(el => {
       el.addEventListener('click', (e) => {
         if (currentLevel === 0) return;
-        // Only toggle peek if user isn't dragging to select text
         if (window.getSelection().toString().trim().length > 0) return;
         e.stopPropagation();
         el.classList.toggle('peeked');
@@ -564,102 +627,84 @@
 
   function renderMindmap(lesson) {
     const panel = document.getElementById('mindmap-panel');
-    if (lesson.builtIn && lesson.mindmap) {
+    if (Array.isArray(lesson.mindmap) && lesson.mindmap.length > 0) {
       panel.innerHTML = `
-        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 dark:border-indigo-900/60 pb-3">
-          <h3 class="font-bold text-indigo-900 dark:text-indigo-200 text-lg sm:text-xl">🧠 Dàn ý tư duy (Mindmap Outline)</h3>
-          <span class="text-xs px-2.5 py-1 rounded-full bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-semibold">${lesson.mindmap.length} ý chính</span>
-        </div>
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          ${lesson.mindmap.map(card => `
-            <div class="bg-white dark:bg-slate-900/90 p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
-              <p class="font-bold text-slate-800 dark:text-slate-100 text-sm mb-2">${card.heading}</p>
-              <ul class="list-disc pl-5 text-sm text-slate-600 dark:text-slate-300 space-y-1.5">
-                ${card.bullets.map(b => `<li>${b}</li>`).join('')}
-              </ul>
-            </div>
-          `).join('')}
-        </div>
-        ${lesson.mindmapTakeaway ? `
-          <div class="bg-indigo-900 text-indigo-100 p-4 rounded-xl text-sm font-medium">
-            🎯 <strong>Takeaway:</strong> ${escapeHtml(lesson.mindmapTakeaway)}
+        <div class="bg-gradient-to-br from-indigo-50/90 to-white dark:from-slate-900 dark:to-indigo-950/30 rounded-2xl border border-indigo-200 dark:border-indigo-900/60 p-4 sm:p-5 space-y-4 shadow-sm">
+          <div class="flex items-center justify-between gap-2 border-b border-indigo-200 dark:border-indigo-900/60 pb-2.5">
+            <h3 class="font-bold text-indigo-900 dark:text-indigo-200 text-base">🧠 Dàn ý tư duy (Mindmap Outline)</h3>
+            <span class="text-[11px] px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-semibold">${lesson.mindmap.length} ý chính</span>
           </div>
-        ` : ''}
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3">
+            ${lesson.mindmap.map(card => `
+              <div class="bg-white dark:bg-slate-900 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 shadow-sm">
+                <p class="font-bold text-slate-800 dark:text-slate-100 text-xs sm:text-sm mb-1.5">${card.heading}</p>
+                <ul class="list-disc pl-4 text-xs sm:text-sm text-slate-600 dark:text-slate-300 space-y-1">
+                  ${(card.bullets || []).map(b => `<li>${b}</li>`).join('')}
+                </ul>
+              </div>
+            `).join('')}
+          </div>
+          ${lesson.mindmapTakeaway ? `
+            <div class="bg-indigo-900 text-indigo-100 p-3.5 rounded-xl text-xs sm:text-sm font-medium">
+              🎯 <strong>Takeaway:</strong> ${escapeHtml(lesson.mindmapTakeaway)}
+            </div>
+          ` : ''}
+        </div>
       `;
       return;
     }
 
     const savedNotes = lessonNotes[lesson.id] ?? lesson.notes ?? '';
     panel.innerHTML = `
-      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-200 dark:border-indigo-900/60 pb-3">
-        <div>
-          <h3 class="font-bold text-indigo-900 dark:text-indigo-200 text-lg">🧠 Dàn ý Mindmap & Ghi chú nói</h3>
-          <p class="text-xs text-slate-500 dark:text-slate-400">Tự lưu ngay khi gõ — dùng để tập nói lại toàn bộ video mà không cần đọc vẹt!</p>
+      <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 p-4 sm:p-5 space-y-3 shadow-sm">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-2.5">
+          <div>
+            <h3 class="font-bold text-slate-900 dark:text-white text-sm sm:text-base">🧠 Ghi chú Mindmap Speaking</h3>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">Tự động lưu khi gõ.</p>
+          </div>
+          <button onclick="copyAiPrompt()" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-indigo-600 hover:bg-indigo-700 text-white">✨ Copy Prompt AI</button>
         </div>
-        <button onclick="copyAiPrompt()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm">
-          ✨ Copy Prompt nhờ AI tóm tắt dàn ý
-        </button>
+        <textarea id="mindmap-notes-editor" rows="9" placeholder="- [Point] Luận điểm chính...&#10;- [Example] Ví dụ...&#10;- [Vocab] Từ khóa muốn dùng..."
+          class="w-full p-3 rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-sm leading-relaxed outline-none focus:border-indigo-500">${escapeHtml(savedNotes)}</textarea>
       </div>
-      <textarea id="mindmap-notes-editor" rows="10" placeholder="- [Point] Luận điểm chính...&#10;- [Reason 1] Ví dụ / lý do...&#10;- [Vocab] Các cụm từ ăn điểm muốn dùng..."
-        class="w-full p-4 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-slate-700 text-sm leading-relaxed outline-none focus:border-indigo-500">${escapeHtml(savedNotes)}</textarea>
-      <p class="text-[11px] text-emerald-600 dark:text-emerald-400 font-medium" id="notes-save-status">✓ Mọi thay đổi được tự động lưu vào trình duyệt.</p>
     `;
-
     const editor = document.getElementById('mindmap-notes-editor');
     editor.addEventListener('input', () => {
       lessonNotes[lesson.id] = editor.value;
       saveJSON(STORAGE_KEYS.lessonNotes, lessonNotes);
-      document.getElementById('notes-save-status').textContent = '✓ Đã tự động lưu!';
     });
   }
 
   window.copyAiPrompt = function () {
     const lesson = getLessonById(currentLessonId);
     const fullText = lesson.plainText || (lesson.lines || []).map(l => l.text).join(' ');
-    if (!fullText.trim()) {
-      showToast('Chưa có transcript để tạo prompt!');
-      return;
-    }
-    const prompt = `Hãy tóm tắt transcript video "${lesson.title}" thành:
-1. Dàn ý thuyết trình (Mindmap Outline) bằng tiếng Việt kèm từ khóa tiếng Anh in đậm để mình tự nói lại (Speaking).
-2. 8-10 từ vựng / collocations đắt giá nhất kèm phiên âm IPA, nghĩa tiếng Việt và ngữ cảnh.
+    if (!fullText.trim()) return showToast('Chưa có transcript để tạo prompt!');
+    const prompt = `Tóm tắt transcript video "${lesson.title}" thành:
+1. Dàn ý thuyết trình (Mindmap) bằng tiếng Việt kèm keyword tiếng Anh in đậm.
+2. 8-10 từ vựng / collocations đắt giá kèm IPA, nghĩa tiếng Việt và ngữ cảnh.
 
 Transcript:
 ${fullText.slice(0, 6000)}`;
     navigator.clipboard.writeText(prompt)
-      .then(() => showToast('✓ Đã copy prompt! Dán vào Gemini/ChatGPT để lấy dàn ý nha.'))
-      .catch(() => showToast('Không copy được — hãy cấp quyền clipboard.'));
+      .then(() => showToast('✓ Đã copy prompt!'))
+      .catch(() => showToast('Không copy được clipboard.'));
   };
 
   window.setLevel = function (lvl) {
     currentLevel = lvl;
     const tPanel = document.getElementById('transcript-panel');
-    const mPanel = document.getElementById('mindmap-panel');
-
     document.querySelectorAll('.level-btn').forEach(btn => {
       const id = Number(btn.id.replace('lvl-', ''));
-      const active = id === lvl;
-      btn.className = active
-        ? 'level-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all bg-slate-900 dark:bg-indigo-600 text-white shadow-sm'
-        : id === 4
-          ? 'level-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all bg-purple-50 dark:bg-purple-950/50 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800 hover:bg-purple-100 sm:ml-auto'
-          : 'level-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700';
-      if (id === 4 && active) btn.classList.add('sm:ml-auto');
+      btn.className = id === lvl
+        ? 'level-btn px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all bg-slate-900 dark:bg-indigo-600 text-white shadow-sm'
+        : 'level-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200 dark:hover:bg-slate-700';
     });
-
-    if (lvl === 4) {
-      tPanel.classList.add('hidden');
-      mPanel.classList.remove('hidden');
-    } else {
-      mPanel.classList.add('hidden');
-      tPanel.classList.remove('hidden');
-      tPanel.classList.remove('blur-level-1', 'blur-level-2', 'blur-level-3');
-      tPanel.querySelectorAll('.peeked').forEach(el => el.classList.remove('peeked'));
-      if (lvl > 0) tPanel.classList.add(`blur-level-${lvl}`);
-    }
+    tPanel.classList.remove('blur-level-1', 'blur-level-2', 'blur-level-3');
+    tPanel.querySelectorAll('.peeked').forEach(el => el.classList.remove('peeked'));
+    if (lvl > 0) tPanel.classList.add(`blur-level-${lvl}`);
   };
 
-  // --- Key Vocabulary Table ---
+  // --- Vocabulary Table ---
   function getCombinedVocab(lesson) {
     const base = (lesson.vocab || []).map((v, i) => ({ ...v, builtIn: true, idx: i }));
     const extra = (userVocab[lesson.id] || []).map((v, i) => ({ ...v, builtIn: false, idx: i }));
@@ -669,16 +714,11 @@ ${fullText.slice(0, 6000)}`;
   function renderVocab(lesson) {
     const items = getCombinedVocab(lesson);
     document.getElementById('vocab-count').textContent = items.length;
+    document.getElementById('vocab-tab-count').textContent = items.length;
     const tbody = document.getElementById('vocab-tbody');
 
     if (!items.length) {
-      tbody.innerHTML = `
-        <tr>
-          <td colspan="5" class="py-8 text-center text-xs text-slate-400 dark:text-slate-500">
-            Chưa có từ vựng nào cho bài này. Bôi đen bất kỳ từ tiếng Anh nào phía trên để dịch & bấm <strong>"+ Lưu từ"</strong> nhé!
-          </td>
-        </tr>
-      `;
+      tbody.innerHTML = `<tr><td colspan="5" class="py-8 text-center text-xs text-slate-400">Chưa có từ vựng. Bôi đen bất kỳ từ tiếng Anh nào trong Transcript để dịch & lưu nhanh!</td></tr>`;
       return;
     }
 
@@ -687,15 +727,15 @@ ${fullText.slice(0, 6000)}`;
         <td class="py-2.5 px-3 font-semibold text-indigo-700 dark:text-indigo-300">
           <div class="flex items-center gap-1.5">
             <span>${escapeHtml(item.term)}</span>
-            <button data-word="${escapeHtml(item.term)}" onclick="speakWord(this.dataset.word)" class="text-slate-400 hover:text-indigo-600 p-0.5" title="Nghe phát âm">🔊</button>
+            <button data-word="${escapeHtml(item.term)}" onclick="speakWord(this.dataset.word)" class="text-slate-400 hover:text-indigo-600 p-0.5" title="Nghe đọc">🔊</button>
             ${!item.builtIn ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 font-bold">Saved</span>` : ''}
           </div>
         </td>
         <td class="py-2.5 px-3 font-mono text-xs text-slate-500 dark:text-slate-400">${escapeHtml(item.ipa || '—')}</td>
         <td class="py-2.5 px-3 text-emerald-700 dark:text-emerald-400 font-medium">${escapeHtml(item.meaning)}</td>
-        <td class="py-2.5 px-3 text-xs text-slate-500 dark:text-slate-400 italic hidden md:table-cell">${escapeHtml(item.context || '—')}</td>
+        <td class="py-2.5 px-3 text-xs text-slate-500 dark:text-slate-400 italic hidden sm:table-cell">${escapeHtml(item.context || '—')}</td>
         <td class="py-2.5 px-2 text-right">
-          ${!item.builtIn ? `<button onclick="removeUserVocab(${item.idx})" class="text-slate-400 hover:text-rose-500 text-xs" title="Xóa từ">✕</button>` : ''}
+          ${!item.builtIn ? `<button onclick="removeUserVocab(${item.idx})" class="text-slate-400 hover:text-rose-500 text-xs" title="Xóa">✕</button>` : ''}
         </td>
       </tr>
     `).join('');
@@ -728,15 +768,13 @@ ${fullText.slice(0, 6000)}`;
 
   function addVocabEntry(term, ipa, meaning, context) {
     if (!userVocab[currentLessonId]) userVocab[currentLessonId] = [];
-    const exists = userVocab[currentLessonId].some(v => v.term.toLowerCase() === term.toLowerCase());
-    if (exists) {
-      showToast('Từ này đã có trong bảng từ vựng rồi!');
-      return;
+    if (userVocab[currentLessonId].some(v => v.term.toLowerCase() === term.toLowerCase())) {
+      return showToast('Từ này đã có trong bảng từ vựng!');
     }
     userVocab[currentLessonId].unshift({ term, ipa, meaning, context });
     saveJSON(STORAGE_KEYS.userVocab, userVocab);
     renderVocab(getLessonById(currentLessonId));
-    showToast(`✓ Đã lưu "${term}" vào bảng từ vựng!`);
+    showToast(`✓ Đã lưu "${term}"!`);
   }
 
   window.removeUserVocab = function (idx) {
@@ -746,14 +784,14 @@ ${fullText.slice(0, 6000)}`;
     renderVocab(getLessonById(currentLessonId));
   };
 
-  // --- Magic Tooltip (Highlight -> Pronounce + Translate + Save Vocab) ---
+  // --- Highlight Translation Tooltip ---
   const tooltip = document.getElementById('magic-tooltip');
   const tooltipBody = document.getElementById('tooltip-body');
 
   document.addEventListener('mouseup', (e) => {
     if (tooltip.contains(e.target)) return;
     const tag = (e.target.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'textarea' || tag === 'button') return;
+    if (['input', 'textarea', 'button', 'select'].includes(tag)) return;
 
     const selected = window.getSelection().toString().trim().replace(/\s+/g, ' ');
     if (selected.length < 2 || selected.length > 90) return;
@@ -763,14 +801,11 @@ ${fullText.slice(0, 6000)}`;
 
     tooltipBody.innerHTML = `
       <div class="text-[11px] text-slate-400 font-mono mb-1 flex items-center justify-between gap-2">
-        <span class="truncate">"${escapeHtml(selected)}"</span>
-        <span>🔊</span>
+        <span class="truncate">"${escapeHtml(selected)}"</span><span>🔊</span>
       </div>
       <div class="text-sky-300 text-xs">Đang dịch...</div>
     `;
-
-    const left = Math.min(e.pageX, window.innerWidth - 325);
-    tooltip.style.left = Math.max(10, left) + 'px';
+    tooltip.style.left = Math.max(10, Math.min(e.pageX, window.innerWidth - 320)) + 'px';
     tooltip.style.top = (e.pageY + 18) + 'px';
     tooltip.style.display = 'block';
 
@@ -785,16 +820,11 @@ ${fullText.slice(0, 6000)}`;
             <button data-word="${escapeHtml(selected)}" onclick="speakWord(this.dataset.word)" class="hover:text-white">🔊</button>
           </div>
           <div class="text-emerald-400 font-bold text-sm mb-2">${escapeHtml(translated || 'Không dịch được')}</div>
-          <button onclick="saveFromTooltip()" class="w-full py-1 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold">
-            ＋ Lưu vào Bảng Từ Vựng
-          </button>
+          <button onclick="saveFromTooltip()" class="w-full py-1 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold">＋ Lưu vào Bảng Từ Vựng</button>
         `;
       })
       .catch(() => {
-        tooltipBody.innerHTML = `
-          <div class="text-[11px] text-slate-400 mb-1">"${escapeHtml(selected)}"</div>
-          <div class="text-rose-400 text-xs">Lỗi kết nối dịch (offline?)</div>
-        `;
+        tooltipBody.innerHTML = `<div class="text-rose-400 text-xs">Lỗi kết nối dịch</div>`;
       });
   });
 
@@ -803,21 +833,264 @@ ${fullText.slice(0, 6000)}`;
     addVocabEntry(lastTooltipData.term, '', lastTooltipData.meaning || lastTooltipData.term, '');
     tooltip.style.display = 'none';
   };
-
   document.addEventListener('mousedown', (e) => {
-    if (!tooltip.contains(e.target)) {
-      tooltip.style.display = 'none';
-    }
+    if (!tooltip.contains(e.target)) tooltip.style.display = 'none';
   });
+
+  // --- Settings Modal (Gemini API Key & Live Model List) ---
+  window.openSettingsModal = function () {
+    document.getElementById('s-gemini-key').value = getGeminiKey();
+    const sel = document.getElementById('s-gemini-model');
+    const savedModel = getGeminiModel();
+    if (![...sel.options].some(o => o.value === savedModel)) {
+      const opt = document.createElement('option');
+      opt.value = savedModel;
+      opt.textContent = savedModel;
+      sel.prepend(opt);
+    }
+    sel.value = savedModel;
+    document.getElementById('model-status').textContent = '';
+    document.getElementById('settings-modal').classList.remove('hidden');
+  };
+
+  window.closeSettingsModal = function () {
+    document.getElementById('settings-modal').classList.add('hidden');
+  };
+
+  window.toggleKeyVisibility = function () {
+    const inp = document.getElementById('s-gemini-key');
+    inp.type = inp.type === 'password' ? 'text' : 'password';
+  };
+
+  window.saveSettings = function () {
+    const key = document.getElementById('s-gemini-key').value.trim();
+    const model = document.getElementById('s-gemini-model').value;
+    if (key) localStorage.setItem(STORAGE_KEYS.geminiKey, key);
+    else localStorage.removeItem(STORAGE_KEYS.geminiKey);
+    localStorage.setItem(STORAGE_KEYS.geminiModel, model);
+    updateApiStatusBadge();
+    closeSettingsModal();
+    showToast(key ? `✓ Đã lưu Gemini Key (${model})!` : 'Đã xóa Gemini Key.');
+  };
+
+  window.clearGeminiKey = function () {
+    localStorage.removeItem(STORAGE_KEYS.geminiKey);
+    document.getElementById('s-gemini-key').value = '';
+    updateApiStatusBadge();
+    showToast('Đã xóa Gemini Key khỏi trình duyệt.');
+  };
+
+  window.loadGeminiModels = async function () {
+    const key = document.getElementById('s-gemini-key').value.trim();
+    const status = document.getElementById('model-status');
+    const btn = document.getElementById('load-models-btn');
+    if (!key) {
+      status.textContent = 'Hãy dán Gemini API Key trước nhé!';
+      status.className = 'text-[10px] text-rose-500 mt-1';
+      return;
+    }
+    btn.disabled = true;
+    status.textContent = 'Đang tải danh sách model...';
+    status.className = 'text-[10px] text-slate-500 mt-1';
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+      const models = (data.models || [])
+        .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+        .map(m => m.name.replace('models/', ''))
+        .filter(id => /^gemini-/.test(id) && /(flash|pro)/.test(id) && !/(image|tts|embedding|live|robotics|computer)/.test(id))
+        .sort((a, b) => (b.includes('flash') - a.includes('flash')) || b.localeCompare(a));
+
+      if (!models.length) throw new Error('Không tìm thấy model Gemini phù hợp.');
+      const sel = document.getElementById('s-gemini-model');
+      const prev = sel.value;
+      sel.innerHTML = models.map(id => `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`).join('');
+      if (models.includes(prev)) sel.value = prev;
+      status.textContent = `✓ Đã tải ${models.length} model khả dụng từ key của bạn!`;
+      status.className = 'text-[10px] text-emerald-600 dark:text-emerald-400 mt-1 font-medium';
+    } catch (err) {
+      status.textContent = `Lỗi: ${err.message}`;
+      status.className = 'text-[10px] text-rose-500 mt-1';
+    } finally {
+      btn.disabled = false;
+    }
+  };
+
+  window.testGeminiKey = async function () {
+    const key = document.getElementById('s-gemini-key').value.trim();
+    const status = document.getElementById('model-status');
+    if (!key) {
+      status.textContent = 'Hãy dán Gemini API Key trước!';
+      status.className = 'text-[10px] text-rose-500 mt-1';
+      return;
+    }
+    status.textContent = 'Đang kiểm tra kết nối...';
+    status.className = 'text-[10px] text-slate-500 mt-1';
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data?.error?.message || `HTTP ${res.status}`);
+      status.textContent = '✅ Kết nối Gemini API thành công! Bấm "Lưu cài đặt" là xài ngay.';
+      status.className = 'text-[10px] text-emerald-600 dark:text-emerald-400 mt-1 font-bold';
+    } catch (err) {
+      status.textContent = `❌ Key lỗi: ${err.message}`;
+      status.className = 'text-[10px] text-rose-500 mt-1';
+    }
+  };
+
+  // --- Gemini YouTube Auto-Fetch Engine ---
+  function setAiStatus(msg, tone = 'info') {
+    const el = document.getElementById('ai-fetch-status');
+    el.classList.remove('hidden');
+    el.textContent = msg;
+    const styles = {
+      info: 'text-[11px] font-medium px-3 py-2 rounded-lg bg-indigo-100/80 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200',
+      ok: 'text-[11px] font-semibold px-3 py-2 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300',
+      err: 'text-[11px] font-medium px-3 py-2 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+    };
+    el.className = styles[tone] || styles.info;
+  }
+
+  function extractJsonFromText(text) {
+    const cleaned = text.trim()
+      .replace(/^```json\s*/i, '')
+      .replace(/^```\s*/i, '')
+      .replace(/```$/i, '')
+      .trim();
+    return JSON.parse(cleaned);
+  }
+
+  window.autoFetchWithGemini = async function () {
+    const urlInput = document.getElementById('m-url').value.trim();
+    const videoId = extractYouTubeId(urlInput);
+    if (!videoId) return setAiStatus('⚠️ Vui lòng dán link YouTube hợp lệ trước!', 'err');
+
+    const apiKey = getGeminiKey();
+    if (!apiKey) {
+      openSettingsModal();
+      showToast('Hãy dán Gemini API Key 1 lần (miễn phí tại AI Studio) nhé!');
+      return;
+    }
+
+    const model = getGeminiModel();
+    const startStr = document.getElementById('m-start').value.trim();
+    const endStr = document.getElementById('m-end').value.trim();
+    const rangeInstruction = (startStr || endStr)
+      ? `Focus ONLY on the segment from ${startStr || '0:00'} to ${endStr || 'the end'}. Keep timestamps relative to the ORIGINAL video start time.`
+      : `Transcribe the full spoken content cleanly (if the video is very long, focus on the first 10 minutes of key content so the JSON stays complete).`;
+
+    const prompt = `You are an English shadowing coach for Vietnamese learners. Watch and listen to this YouTube video carefully.
+${rangeInstruction}
+
+Return ONLY valid JSON with this exact schema:
+{
+  "title": "Concise descriptive English title of the video/segment",
+  "category": "1-2 word topic tag (e.g., Macro Economics, Tech, Career, Psychology)",
+  "lines": [
+    { "time": 0, "text": "Exact spoken English sentence or natural short chunk." }
+  ],
+  "mindmap": [
+    {
+      "heading": "1. Main point title in Vietnamese",
+      "bullets": [
+        "Short Vietnamese bullet with <strong>English keyword</strong> in bold HTML tag"
+      ]
+    }
+  ],
+  "mindmapTakeaway": "One punchy summary quote from the video",
+  "vocab": [
+    {
+      "term": "high-value English word or collocation",
+      "ipa": "/IPA pronunciation/",
+      "meaning": "Natural Vietnamese translation",
+      "context": "Short phrase from the video showing usage"
+    }
+  ]
+}
+Requirements:
+- "time" in lines MUST be an integer number of seconds from the start of the video.
+- Break transcript into natural shadowing sentences (~8-20 words each).
+- Provide 3-4 mindmap cards and 8-12 useful vocab items with accurate IPA.
+- Output strictly valid JSON only.`;
+
+    const btn = document.getElementById('ai-fetch-btn');
+    btn.disabled = true;
+    btn.innerHTML = `<span class="spinner"></span><span>Đang đọc video bằng ${escapeHtml(model)}...</span>`;
+    setAiStatus('⏳ Đang gửi link YouTube tới Gemini (thường mất 10–30 giây tùy độ dài video)...', 'info');
+
+    try {
+      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [{
+            parts: [
+              { fileData: { mimeType: 'video/mp4', fileUri: `https://www.youtube.com/watch?v=${videoId}` } },
+              { text: prompt }
+            ]
+          }],
+          generationConfig: {
+            responseMimeType: 'application/json',
+            temperature: 0.2
+          }
+        })
+      });
+
+      const data = await res.json();
+      if (!res.ok) {
+        const msg = data?.error?.message || `HTTP ${res.status}`;
+        if (res.status === 404 || /not found|retired/i.test(msg)) {
+          throw new Error(`Model "${model}" không còn hỗ trợ. Mở ⚙️ Cài đặt → bấm "🔄 Tải model thực tế từ Key" để chọn model mới!`);
+        }
+        throw new Error(msg);
+      }
+
+      const rawText = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+      if (!rawText) throw new Error('Gemini không trả về nội dung (video có thể là Private/Unlisted hoặc bị giới hạn khu vực).');
+
+      const parsed = extractJsonFromText(rawText);
+      const lines = (parsed.lines || []).map(l => ({
+        time: typeof l.time === 'number' ? Math.max(0, Math.floor(l.time)) : parseTimeStr(l.time),
+        text: String(l.text || '').trim()
+      })).filter(l => l.text);
+
+      // Populate modal fields
+      if (parsed.title) document.getElementById('m-title').value = parsed.title;
+      if (parsed.category) document.getElementById('m-category').value = parsed.category;
+      document.getElementById('m-transcript').value = formatLinesToRaw(lines);
+      updateParsePreview();
+
+      pendingAiData = {
+        mindmap: Array.isArray(parsed.mindmap) ? parsed.mindmap : [],
+        mindmapTakeaway: parsed.mindmapTakeaway || '',
+        vocab: Array.isArray(parsed.vocab) ? parsed.vocab : [],
+        aiGenerated: true
+      };
+
+      document.getElementById('manual-details').open = true;
+      setAiStatus(`✅ Xong! Đã lấy ${lines.length} câu có timestamp, ${pendingAiData.mindmap.length} thẻ Mindmap & ${pendingAiData.vocab.length} từ vựng IPA! Bấm "Lưu & Bắt đầu học" nha.`, 'ok');
+      showToast('🎉 Gemini đã bóc xong Transcript + Mindmap + Từ vựng!');
+    } catch (err) {
+      setAiStatus(`❌ Lỗi: ${err.message}`, 'err');
+    } finally {
+      btn.disabled = false;
+      btn.innerHTML = `<span>✨ Lấy Transcript, Mindmap & Từ vựng</span>`;
+    }
+  };
 
   // --- Add / Edit YouTube Modal ---
   window.openAddModal = function () {
     editingLessonId = null;
-    document.getElementById('modal-title').textContent = 'Thêm video YouTube mới';
+    pendingAiData = null;
+    document.getElementById('modal-title').textContent = 'Thêm video YouTube bất kỳ';
     document.getElementById('yt-form').reset();
     document.getElementById('m-category').value = 'YouTube Study';
     document.getElementById('m-preview').classList.add('hidden');
-    document.getElementById('parse-status').textContent = 'Chưa nhập transcript (vẫn có thể lưu để xem video trước, bổ sung sau).';
+    document.getElementById('ai-fetch-status').classList.add('hidden');
+    document.getElementById('manual-details').open = false;
+    updateParsePreview();
     document.getElementById('yt-modal').classList.remove('hidden');
     toggleSidebar(false);
   };
@@ -826,12 +1099,16 @@ ${fullText.slice(0, 6000)}`;
     const lesson = customLessons.find(l => l.id === currentLessonId);
     if (!lesson) return;
     editingLessonId = lesson.id;
+    pendingAiData = lesson.mindmap || lesson.vocab?.length
+      ? { mindmap: lesson.mindmap || [], mindmapTakeaway: lesson.mindmapTakeaway || '', vocab: lesson.vocab || [], aiGenerated: !!lesson.aiGenerated }
+      : null;
     document.getElementById('modal-title').textContent = 'Chỉnh sửa bài học YouTube';
     document.getElementById('m-url').value = lesson.sourceUrl || lesson.videoId;
     document.getElementById('m-title').value = lesson.title;
     document.getElementById('m-category').value = lesson.category || 'YouTube Study';
-    document.getElementById('m-transcript').value = lesson.rawTranscript || '';
-    document.getElementById('m-notes').value = lessonNotes[lesson.id] ?? lesson.notes ?? '';
+    document.getElementById('m-transcript').value = lesson.rawTranscript || formatLinesToRaw(lesson.lines);
+    document.getElementById('ai-fetch-status').classList.add('hidden');
+    document.getElementById('manual-details').open = true;
     previewYouTubeUrl(lesson.sourceUrl || lesson.videoId);
     updateParsePreview();
     document.getElementById('yt-modal').classList.remove('hidden');
@@ -860,7 +1137,7 @@ ${fullText.slice(0, 6000)}`;
     reader.onload = () => {
       document.getElementById('m-transcript').value = reader.result || '';
       updateParsePreview();
-      showToast(`✓ Đã nạp file "${file.name}"`);
+      showToast(`✓ Đã nạp "${file.name}"`);
     };
     reader.readAsText(file, 'utf-8');
     e.target.value = '';
@@ -869,34 +1146,39 @@ ${fullText.slice(0, 6000)}`;
   window.updateParsePreview = function () {
     const raw = document.getElementById('m-transcript').value;
     const parsed = parseTranscript(raw);
+    const badge = document.getElementById('parse-badge');
     const status = document.getElementById('parse-status');
+    badge.textContent = `${parsed.length} dòng`;
     if (!raw.trim()) {
-      status.textContent = 'Chưa nhập transcript (vẫn có thể lưu để xem video trước, bổ sung sau).';
-      status.className = 'text-slate-500 dark:text-slate-400';
+      status.textContent = 'Chưa có transcript (có thể bấm nút Gemini ở trên để tự kéo).';
       return;
     }
     const withTs = parsed.filter(p => p.time !== null).length;
     status.textContent = withTs > 0
-      ? `✓ Nhận diện ${parsed.length} dòng (${withTs} dòng có mốc thời gian click-to-seek)!`
-      : `✓ Nhận diện ${parsed.length} đoạn văn bản (không có mốc thời gian).`;
-    status.className = 'text-emerald-600 dark:text-emerald-400 font-semibold';
+      ? `✓ Nhận diện ${parsed.length} câu (${withTs} câu có timestamp click-to-seek).`
+      : `✓ Nhận diện ${parsed.length} đoạn văn bản.`;
   };
 
-  window.saveYouTubeLesson = function (e) {
+  window.saveYouTubeLesson = async function (e) {
     e.preventDefault();
-    const urlVal = document.getElementById('m-url').value.trim();
-    const videoId = extractYouTubeId(urlVal);
-    if (!videoId) {
-      showToast('⚠️ Link YouTube chưa hợp lệ — vui lòng kiểm tra lại!');
-      return;
+    const videoId = extractYouTubeId(document.getElementById('m-url').value.trim());
+    if (!videoId) return showToast('⚠️ Link YouTube chưa hợp lệ!');
+
+    let title = document.getElementById('m-title').value.trim();
+    if (!title) {
+      try {
+        const o = await fetch(`https://www.youtube.com/oembed?url=https://www.youtube.com/watch?v=${videoId}&format=json`).then(r => r.json());
+        title = o.title || `YouTube Lesson (${videoId})`;
+      } catch {
+        title = `YouTube Lesson (${videoId})`;
+      }
     }
-    const title = document.getElementById('m-title').value.trim();
+
     const category = document.getElementById('m-category').value.trim() || 'YouTube Study';
     const rawTranscript = document.getElementById('m-transcript').value;
-    const notes = document.getElementById('m-notes').value;
     const lines = parseTranscript(rawTranscript);
-
     const id = editingLessonId || `yt-${videoId}-${Date.now()}`;
+
     const lessonObj = {
       id,
       builtIn: false,
@@ -904,13 +1186,15 @@ ${fullText.slice(0, 6000)}`;
       videoId,
       sourceUrl: `https://www.youtube.com/watch?v=${videoId}`,
       title,
-      subtitle: `${lines.length} dòng transcript • YouTube Embedded`,
+      subtitle: `${lines.length} câu • ${pendingAiData?.aiGenerated ? 'Gemini AI Parsed' : 'YouTube Embedded'}`,
       category,
       rawTranscript,
       lines,
       plainText: lines.map(l => l.text).join(' '),
-      notes,
-      vocab: []
+      mindmap: pendingAiData?.mindmap || [],
+      mindmapTakeaway: pendingAiData?.mindmapTakeaway || '',
+      vocab: pendingAiData?.vocab || [],
+      aiGenerated: Boolean(pendingAiData?.aiGenerated)
     };
 
     if (editingLessonId) {
@@ -920,21 +1204,18 @@ ${fullText.slice(0, 6000)}`;
       customLessons.unshift(lessonObj);
     }
 
-    if (notes) {
-      lessonNotes[id] = notes;
-      saveJSON(STORAGE_KEYS.lessonNotes, lessonNotes);
-    }
-
     saveJSON(STORAGE_KEYS.customLessons, customLessons);
+    pendingAiData = null;
     closeModal();
+    currentTab = 'transcript';
     selectLesson(id);
-    showToast(editingLessonId ? '✓ Đã cập nhật bài học!' : '🎉 Đã thêm video YouTube mới!');
+    showToast(editingLessonId ? '✓ Đã cập nhật bài học!' : '🎉 Đã lưu bài học YouTube mới!');
   };
 
   window.deleteCurrentLesson = function () {
     const lesson = customLessons.find(l => l.id === currentLessonId);
     if (!lesson) return;
-    if (!confirm(`Xóa bài học "${lesson.title}" khỏi thư viện trình duyệt?`)) return;
+    if (!confirm(`Xóa "${lesson.title}" khỏi thư viện?`)) return;
     customLessons = customLessons.filter(l => l.id !== currentLessonId);
     saveJSON(STORAGE_KEYS.customLessons, customLessons);
     selectLesson('vietnam-boom-5-years');
@@ -944,7 +1225,7 @@ ${fullText.slice(0, 6000)}`;
   // --- Export / Import JSON ---
   window.exportData = function () {
     const payload = {
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       customLessons,
       userVocab,
@@ -956,7 +1237,7 @@ ${fullText.slice(0, 6000)}`;
     a.download = `shadowing-hub-backup-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
-    showToast('✓ Đã tải file backup JSON!');
+    showToast('✓ Đã xuất file backup JSON!');
   };
 
   window.importData = function (e) {
@@ -966,7 +1247,6 @@ ${fullText.slice(0, 6000)}`;
     reader.onload = () => {
       try {
         const data = JSON.parse(reader.result);
-        // Single lesson JSON (from tools/fetch_youtube.py)
         if (data.videoId && data.title) {
           const id = data.id || `yt-${data.videoId}-${Date.now()}`;
           customLessons.unshift({
@@ -975,18 +1255,16 @@ ${fullText.slice(0, 6000)}`;
             builtIn: false,
             mediaType: 'youtube',
             sourceUrl: data.sourceUrl || `https://www.youtube.com/watch?v=${data.videoId}`,
-            subtitle: `${(data.lines || []).length} dòng transcript • Imported`,
+            subtitle: `${(data.lines || []).length} câu • Imported`,
             plainText: (data.lines || []).map(l => l.text).join(' ')
           });
           saveJSON(STORAGE_KEYS.customLessons, customLessons);
           selectLesson(id);
-          showToast(`✓ Đã import bài học "${data.title}"!`);
+          showToast(`✓ Đã import "${data.title}"!`);
         } else if (data.customLessons || data.userVocab || data.lessonNotes) {
           if (Array.isArray(data.customLessons)) {
-            const existingIds = new Set(customLessons.map(l => l.id));
-            data.customLessons.forEach(l => {
-              if (!existingIds.has(l.id)) customLessons.push(l);
-            });
+            const ids = new Set(customLessons.map(l => l.id));
+            data.customLessons.forEach(l => { if (!ids.has(l.id)) customLessons.push(l); });
             saveJSON(STORAGE_KEYS.customLessons, customLessons);
           }
           if (data.userVocab) {
@@ -998,12 +1276,12 @@ ${fullText.slice(0, 6000)}`;
             saveJSON(STORAGE_KEYS.lessonNotes, lessonNotes);
           }
           selectLesson(currentLessonId);
-          showToast('✓ Đã khôi phục dữ liệu từ file backup JSON!');
+          showToast('✓ Đã khôi phục backup JSON!');
         } else {
-          showToast('⚠️ File JSON không đúng định dạng Shadowing Hub.');
+          showToast('⚠️ File JSON không đúng định dạng.');
         }
       } catch {
-        showToast('⚠️ Không đọc được file JSON!');
+        showToast('⚠️ Lỗi đọc file JSON!');
       }
     };
     reader.readAsText(file, 'utf-8');
@@ -1021,7 +1299,7 @@ ${fullText.slice(0, 6000)}`;
     document.getElementById('lightbox').classList.add('hidden');
   };
 
-  // --- Events ---
+  // --- Global Events & Keyboard Shortcuts ---
   document.getElementById('audio-speed-control').addEventListener('input', (e) => {
     const val = Number(e.target.value);
     audioEl.playbackRate = val;
@@ -1032,20 +1310,30 @@ ${fullText.slice(0, 6000)}`;
     const tag = (document.activeElement?.tagName || '').toLowerCase();
     if (e.code === 'Escape') {
       closeModal();
+      closeSettingsModal();
       closeLightbox();
       tooltip.style.display = 'none';
       return;
     }
-    if (e.code === 'Space' && tag !== 'input' && tag !== 'textarea' && tag !== 'select' && tag !== 'button') {
-      const lesson = getLessonById(currentLessonId);
-      if (lesson.mediaType === 'youtube') {
-        e.preventDefault();
-        togglePlayPause();
-      }
+    if (['input', 'textarea', 'select'].includes(tag)) return;
+    const lesson = getLessonById(currentLessonId);
+    if (e.code === 'Space' && tag !== 'button') {
+      e.preventDefault();
+      togglePlayPause();
+    } else if (e.code === 'ArrowLeft') {
+      e.preventDefault();
+      seekRelative(-5);
+    } else if (e.code === 'ArrowRight') {
+      e.preventDefault();
+      seekRelative(5);
+    } else if (e.key.toLowerCase() === 'r' && lesson.mediaType === 'youtube') {
+      replayActiveLine();
+    } else if (e.key.toLowerCase() === 'l' && lesson.mediaType === 'youtube') {
+      toggleLoopLine(activeLineIdx >= 0 ? activeLineIdx : 0);
     }
   });
 
-  // --- Init ---
-  initTheme();
+  // --- Boot ---
+  initThemeAndStatus();
   selectLesson(getLessonById(currentLessonId).id);
 })();

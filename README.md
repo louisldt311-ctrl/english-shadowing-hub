@@ -1,33 +1,24 @@
-# 🎧 English Shadowing Hub
+# 🎧 English Shadowing Hub v2 (Gemini AI + YouTube)
 
-Ứng dụng web tĩnh (chạy 100% miễn phí trên **GitHub Pages**) giúp luyện **Shadowing + Active Recall + Từ vựng** bằng **file Audio có sẵn** hoặc **bất kỳ video YouTube nào**!
+Ứng dụng web luyện **Shadowing + Active Recall + Mindmap + Từ vựng** chạy 100% trên **GitHub Pages** — dùng ngon trên cả **điện thoại (4G ngoài đường)** lẫn **máy tính**.
 
-## ✨ Tính năng chính
-- **Thêm video YouTube bất kỳ**: dán link `youtube.com/watch?v=...`, `youtu.be/...`, `youtube.com/shorts/...` → nhúng player kèm chỉnh tốc độ (`0.5x – 1.5x`), tua `−5s / +5s`, phím tắt `Space` phát/dừng.
-- **Click-to-Seek & Lặp 1 câu (Shadowing Loop)**: click mốc thời gian ở dòng transcript để nhảy thẳng đến đoạn đó; bấm `🔁` để lặp liên tục đúng 1 câu khó.
-- **3 cách nạp Transcript cực dễ** (vì trình duyệt tĩnh bị YouTube chặn CORS nên không tự kéo phụ đề ngầm trực tiếp):
-  1. **Paste trực tiếp** từ nút `...` → **Show transcript** của YouTube (tự nhận diện cả dạng có timestamp lẫn văn bản thường).
-  2. **Upload file `.srt` / `.vtt` / `.txt`**.
-  3. **Chạy helper Python** `tools/fetch_youtube.py` trên máy để xuất JSON rồi bấm **Import JSON** vào web.
-- **4 Cấp độ Active Recall + Level 4 Mindmap**:
-  - `Level 0`: Full Text
-  - `Level 1`: Che từ khóa quan trọng
-  - `Level 2`: Che ~50%
-  - `Level 3`: Siêu khó (~80%) — chạm/di chuột vào ô xám để hé lộ
-  - `Level 4`: Dàn ý Mindmap (có sẵn cho 4 bài Macro Economics, và ô ghi chú tự lưu + nút **Copy Prompt nhờ AI tóm tắt dàn ý** cho mọi video YouTube bạn thêm!)
-- **Bôi đen dịch & lưu từ vựng tức thì**: nghe phát âm (Anh UK / Mỹ US), dịch EN → VI tự động, bấm **"+ Lưu vào Bảng Từ Vựng"** để lưu riêng cho từng bài.
-- **Export / Import JSON**: sao lưu toàn bộ video đã thêm, từ vựng cá nhân và ghi chú Mindmap để chuyển qua lại giữa điện thoại & máy tính.
-- **Dark / Light Mode** & tối ưu giao diện mobile.
+## ✨ Mới trong bản v2
+- **Tự động lấy Transcript + Mindmap + Từ vựng IPA bằng Gemini API**: dán bất kỳ link YouTube công khai nào (kể cả video **không có sẵn CC**) → bấm 1 nút là Gemini xem/nghe trực tiếp video và trả về:
+  - Transcript có mốc thời gian (`click-to-seek`)
+  - 3–4 thẻ **Mindmap Outline** (tiếng Việt + keyword tiếng Anh)
+  - 8–12 **từ vựng / collocations** kèm IPA, nghĩa tiếng Việt & câu ngữ cảnh
+  - Hỗ trợ **cắt đoạn theo phút** (`Từ phút` → `Đến phút`) cho podcast dài!
+- **Bảo mật API Key**: key Gemini của bạn **chỉ lưu trong `localStorage` của trình duyệt** (không bao giờ push lên GitHub). Nút **🔄 Tải model thực tế từ Key** tự lấy danh sách model Flash/Pro còn hỗ trợ.
+- **Giao diện Split-Screen chuẩn Language Reactor**:
+  - Desktop: Video cố định bên trái + Transcript/Mindmap/Từ vựng cuộn bên phải.
+  - Mobile: Video ghim trên cùng + nội dung cuộn mượt bên dưới.
+- **Shadowing Pro Controls**: **⏸ Tự dừng cuối câu** để nhại lại, **🔁 Lặp 1 câu**, tốc độ `0.6x – 1.5x`, phím tắt `Space` (play/pause), `R` (nghe lại câu), `L` (lặp câu), `←/→` (`±5s`).
+- **4 Cấp Active Recall** + bôi đen dịch EN → VI & lưu từ vựng tức thì (giọng đọc Anh UK / Mỹ US).
+- **Giữ nguyên 4 bài Macro Economics có sẵn** (Vietnam Boom 5 Years + ảnh Bán dẫn, Part 4 James UK, Part 3, Part 2) và Export/Import JSON.
 
-## 📚 4 Bài học có sẵn
-1. **Why Vietnam Will Boom For The Next 5 Years** (EP 412 • Vietcetera • kèm 14 thuật ngữ vĩ mô + Semiconductor Infographic)
-2. **Part 4: Buying Opportunity or Warning Sign?** (James — British Smooth)
-3. **Part 3: The Divergence**
-4. **Part 2: The Property Ladder**
+## 🚀 Cách dùng nhanh trên điện thoại
+1. Mở web: https://louisldt311-ctrl.github.io/english-shadowing-hub/
+2. Bấm **`⚙️ Cài Gemini Key`** ở góc trên → dán API key từ [Google AI Studio](https://aistudio.google.com/apikey) (gói Free hỗ trợ tới **8 giờ video YouTube/ngày**!) → bấm **Lưu cài đặt**.
+3. Bấm **`＋ Thêm YouTube`** → dán link → bấm **`✨ Lấy Transcript, Mindmap & Từ vựng`** → **`Lưu & Bắt đầu học`**!
 
-## 🛠️ Tùy chọn: Kéo transcript tự động bằng Python
-```bash
-pip install youtube-transcript-api
-python tools/fetch_youtube.py "https://www.youtube.com/watch?v=VIDEO_ID" --title "Ten bai hoc"
-```
-Sau đó mở web → bấm **Import JSON** ở góc dưới thanh bên trái và chọn file `lesson_<VIDEO_ID>.json` vừa xuất.
+*(Vẫn giữ đầy đủ cách dán transcript tay, upload `.srt`/`.vtt`/`.txt`, và script cục bộ `tools/fetch_youtube.py` làm phương án dự phòng.)*

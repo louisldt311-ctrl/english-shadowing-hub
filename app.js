@@ -1014,10 +1014,10 @@ Requirements:
 - Provide 3-4 mindmap cards and 8-12 useful vocab items with accurate IPA.
 - Output strictly valid JSON only.`;
 
-    // Build fallback chain: user's chosen model first, then lighter/other Flash models from settings/defaults
+    // Build fallback chain: chosen model first, then lighter flash-lite / flash models
     const selOptions = [...document.getElementById('s-gemini-model').options].map(o => o.value);
-    const defaultFallbacks = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
-    const candidates = [...new Set([selectedModel, ...selOptions.filter(m => m.includes('flash')), ...defaultFallbacks])].slice(0, 6);
+    const defaultFallbacks = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-3.6-flash', 'gemini-3.8-flash'];
+    let candidates = [...new Set([selectedModel, ...selOptions.filter(m => /flash/.test(m)), ...defaultFallbacks])];
 
     const requestBody = JSON.stringify({
       contents: [{
@@ -1040,13 +1040,22 @@ Requirements:
       let data = null;
       let usedModel = selectedModel;
       let lastError = null;
+      const tried = new Set();
+      const attemptLog = [];
 
-      for (let i = 0; i < candidates.length; i++) {
-        const model = candidates[i];
+      // Try initial list; if all fail on 503/404/429, pull live models from API key once
+      let refreshedLive = false;
+      let idx = 0;
+
+      while (idx < candidates.length && tried.size < 8) {
+        const model = candidates[idx++];
+        if (!model || tried.has(model)) continue;
+        tried.add(model);
         usedModel = model;
+
         btn.innerHTML = `<span class="spinner"></span><span>Đang đọc video (${escapeHtml(model)})...</span>`;
-        if (i > 0) {
-          setAiStatus(`🔄 Model trước đang quá tải hoặc không hỗ trợ — tự chuyển sang ${model} (${i + 1}/${candidates.length})...`, 'info');
+        if (tried.size > 1) {
+          setAiStatus(`🔄 Model trước quá tải/lỗi — tự thử ${model} (lần ${tried.size})...`, 'info');
         }
 
         const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
@@ -1063,19 +1072,48 @@ Requirements:
         }
 
         const msg = json?.error?.message || `HTTP ${res.status}`;
+        attemptLog.push(`${model}: ${res.status}`);
         lastError = new Error(msg);
-        const retryable = res.status === 503 || res.status === 429 || res.status === 404 || /high demand|overloaded|unavailable|not found|retired/i.test(msg);
 
-        // Hard auth / invalid key errors should stop immediately
-        if (res.status === 400 || res.status === 401 || res.status === 403 || /api key/i.test(msg)) {
+        // Stop immediately only on invalid API key / auth errors
+        if (res.status === 401 || res.status === 403 || /api key not valid|invalid api key/i.test(msg)) {
           throw lastError;
         }
+
+        const retryable =
+          res.status === 503 ||
+          res.status === 429 ||
+          res.status === 404 ||
+          res.status === 500 ||
+          /high demand|overloaded|unavailable|not found|retired|quota|rate limit/i.test(msg);
+
         if (!retryable) throw lastError;
-        await new Promise(r => setTimeout(r, 900));
+
+        // Pull live models from the user's key once if default candidates hit errors
+        if (!refreshedLive && tried.size >= 2) {
+          refreshedLive = true;
+          try {
+            const mRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+            if (mRes.ok) {
+              const mData = await mRes.json();
+              const liveModels = (mData.models || [])
+                .filter(m => (m.supportedGenerationMethods || []).includes('generateContent'))
+                .map(m => m.name.replace('models/', ''))
+                .filter(id => /^gemini-/.test(id) && /flash/.test(id) && !/(image|tts|embedding|live|robotics|computer|audio)/.test(id))
+                .sort((a, b) => (b.includes('lite') - a.includes('lite')) || b.localeCompare(a));
+              candidates = [...candidates, ...liveModels.filter(m => !tried.has(m))];
+            }
+          } catch {
+            // ignore discovery failure
+          }
+        }
+
+        await new Promise(r => setTimeout(r, 800));
       }
 
       if (!data) {
-        throw new Error(`${lastError?.message || 'Tất cả model đều đang quá tải.'} (Hãy thử lại sau 1–2 phút hoặc mở ⚙️ Cài đặt → "🔄 Tải model thực tế từ Key" để chọn model khác.)`);
+        const logStr = attemptLog.length ? ` [Đã thử: ${attemptLog.join(', ')}]` : '';
+        throw new Error(`${lastError?.message || 'Tất cả model đều đang quá tải.'}${logStr} — Thử chọn đoạn ngắn hơn (Từ phút → Đến phút) hoặc thử lại sau 1–2 phút nhé!`);
       }
 
       const rawText = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';

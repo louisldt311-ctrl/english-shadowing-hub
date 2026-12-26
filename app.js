@@ -973,7 +973,7 @@ ${fullText.slice(0, 6000)}`;
       return;
     }
 
-    const model = getGeminiModel();
+    const selectedModel = getGeminiModel();
     const startStr = document.getElementById('m-start').value.trim();
     const endStr = document.getElementById('m-end').value.trim();
     const rangeInstruction = (startStr || endStr)
@@ -1014,37 +1014,68 @@ Requirements:
 - Provide 3-4 mindmap cards and 8-12 useful vocab items with accurate IPA.
 - Output strictly valid JSON only.`;
 
+    // Build fallback chain: user's chosen model first, then lighter/other Flash models from settings/defaults
+    const selOptions = [...document.getElementById('s-gemini-model').options].map(o => o.value);
+    const defaultFallbacks = ['gemini-3.5-flash', 'gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.8-flash', 'gemini-2.5-flash', 'gemini-2.5-flash-lite'];
+    const candidates = [...new Set([selectedModel, ...selOptions.filter(m => m.includes('flash')), ...defaultFallbacks])].slice(0, 6);
+
+    const requestBody = JSON.stringify({
+      contents: [{
+        parts: [
+          { fileData: { mimeType: 'video/mp4', fileUri: `https://www.youtube.com/watch?v=${videoId}` } },
+          { text: prompt }
+        ]
+      }],
+      generationConfig: {
+        responseMimeType: 'application/json',
+        temperature: 0.2
+      }
+    });
+
     const btn = document.getElementById('ai-fetch-btn');
     btn.disabled = true;
-    btn.innerHTML = `<span class="spinner"></span><span>Đang đọc video bằng ${escapeHtml(model)}...</span>`;
-    setAiStatus('⏳ Đang gửi link YouTube tới Gemini (thường mất 10–30 giây tùy độ dài video)...', 'info');
+    setAiStatus(`⏳ Đang gửi link YouTube tới Gemini (${selectedModel})...`, 'info');
 
     try {
-      const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents: [{
-            parts: [
-              { fileData: { mimeType: 'video/mp4', fileUri: `https://www.youtube.com/watch?v=${videoId}` } },
-              { text: prompt }
-            ]
-          }],
-          generationConfig: {
-            responseMimeType: 'application/json',
-            temperature: 0.2
-          }
-        })
-      });
+      let data = null;
+      let usedModel = selectedModel;
+      let lastError = null;
 
-      const data = await res.json();
-      if (!res.ok) {
-        const msg = data?.error?.message || `HTTP ${res.status}`;
-        if (res.status === 404 || /not found|retired/i.test(msg)) {
-          throw new Error(`Model "${model}" không còn hỗ trợ. Mở ⚙️ Cài đặt → bấm "🔄 Tải model thực tế từ Key" để chọn model mới!`);
+      for (let i = 0; i < candidates.length; i++) {
+        const model = candidates[i];
+        usedModel = model;
+        btn.innerHTML = `<span class="spinner"></span><span>Đang đọc video (${escapeHtml(model)})...</span>`;
+        if (i > 0) {
+          setAiStatus(`🔄 Model trước đang quá tải hoặc không hỗ trợ — tự chuyển sang ${model} (${i + 1}/${candidates.length})...`, 'info');
         }
-        throw new Error(msg);
+
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const res = await fetch(endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: requestBody
+        });
+        const json = await res.json().catch(() => ({}));
+
+        if (res.ok) {
+          data = json;
+          break;
+        }
+
+        const msg = json?.error?.message || `HTTP ${res.status}`;
+        lastError = new Error(msg);
+        const retryable = res.status === 503 || res.status === 429 || res.status === 404 || /high demand|overloaded|unavailable|not found|retired/i.test(msg);
+
+        // Hard auth / invalid key errors should stop immediately
+        if (res.status === 400 || res.status === 401 || res.status === 403 || /api key/i.test(msg)) {
+          throw lastError;
+        }
+        if (!retryable) throw lastError;
+        await new Promise(r => setTimeout(r, 900));
+      }
+
+      if (!data) {
+        throw new Error(`${lastError?.message || 'Tất cả model đều đang quá tải.'} (Hãy thử lại sau 1–2 phút hoặc mở ⚙️ Cài đặt → "🔄 Tải model thực tế từ Key" để chọn model khác.)`);
       }
 
       const rawText = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
@@ -1070,7 +1101,8 @@ Requirements:
       };
 
       document.getElementById('manual-details').open = true;
-      setAiStatus(`✅ Xong! Đã lấy ${lines.length} câu có timestamp, ${pendingAiData.mindmap.length} thẻ Mindmap & ${pendingAiData.vocab.length} từ vựng IPA! Bấm "Lưu & Bắt đầu học" nha.`, 'ok');
+      const noteModel = usedModel !== selectedModel ? ` (tự dùng ${usedModel} do model mặc định quá tải)` : '';
+      setAiStatus(`✅ Xong${noteModel}! Đã lấy ${lines.length} câu có timestamp, ${pendingAiData.mindmap.length} thẻ Mindmap & ${pendingAiData.vocab.length} từ vựng IPA! Bấm "Lưu & Bắt đầu học" nha.`, 'ok');
       showToast('🎉 Gemini đã bóc xong Transcript + Mindmap + Từ vựng!');
     } catch (err) {
       setAiStatus(`❌ Lỗi: ${err.message}`, 'err');

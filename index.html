@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>English Shadowing Hub — Practice with Audio & Any YouTube Video</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: { sans: ['Inter', 'sans-serif'] }
+        }
+      }
+    };
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 h-screen overflow-hidden flex flex-col">
+
+  <!-- Magic Translation Tooltip -->
+  <div id="magic-tooltip" class="bg-slate-900 text-white rounded-xl p-3 border border-slate-700 text-sm">
+    <div id="tooltip-body"></div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="fixed bottom-5 right-5 z-[10000] bg-slate-900 dark:bg-indigo-600 text-white text-sm font-medium px-4 py-2.5 rounded-xl shadow-xl opacity-0 pointer-events-none translate-y-3"></div>
+
+  <!-- Image Lightbox -->
+  <div id="lightbox" class="hidden fixed inset-0 z-[9998] bg-slate-950/90 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeLightbox()">
+    <div class="relative max-w-5xl w-full" onclick="event.stopPropagation()">
+      <button onclick="closeLightbox()" class="absolute -top-10 right-0 text-white/80 hover:text-white text-sm font-semibold px-3 py-1 bg-white/10 rounded-lg">✕ Đóng</button>
+      <img id="lightbox-img" src="" alt="Infographic" class="w-full max-h-[85vh] object-contain rounded-xl shadow-2xl">
+    </div>
+  </div>
+
+  <!-- Mobile Top Header -->
+  <header class="lg:hidden flex items-center justify-between px-4 py-3 bg-white dark:bg-slate-900 border-b border-slate-200 dark:border-slate-800 flex-none">
+    <div class="flex items-center gap-2.5">
+      <button onclick="toggleSidebar()" class="p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300" aria-label="Menu">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
+      </button>
+      <span class="font-bold text-base bg-gradient-to-r from-indigo-600 to-violet-600 bg-clip-text text-transparent">Shadowing Hub</span>
+    </div>
+    <button onclick="openAddModal()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold flex items-center gap-1 shadow-sm">
+      <span>+</span> Thêm YouTube
+    </button>
+  </header>
+
+  <div class="flex-1 flex min-h-0 relative">
+
+    <!-- Mobile Backdrop -->
+    <div id="sidebar-backdrop" onclick="toggleSidebar(false)" class="hidden fixed inset-0 bg-slate-950/40 z-30 lg:hidden"></div>
+
+    <!-- Sidebar -->
+    <aside id="sidebar" class="fixed lg:static inset-y-0 left-0 z-40 w-72 bg-white dark:bg-slate-900 border-r border-slate-200 dark:border-slate-800 flex flex-col transform -translate-x-full lg:translate-x-0 transition-transform duration-200 ease-out">
+      <!-- Brand -->
+      <div class="p-5 border-b border-slate-200 dark:border-slate-800 flex-none">
+        <div class="flex items-center justify-between">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-md shadow-indigo-500/20 text-lg">🎧</div>
+            <div>
+              <h1 class="font-extrabold text-sm tracking-tight text-slate-900 dark:text-white leading-none">Shadowing Hub</h1>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">YouTube + Active Recall</p>
+            </div>
+          </div>
+          <button onclick="toggleTheme()" id="theme-btn" class="p-2 rounded-lg text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors" title="Đổi giao diện Sáng / Tối">🌙</button>
+        </div>
+
+        <button onclick="openAddModal()" class="mt-4 w-full py-2.5 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-700 active:scale-[0.99] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-sm shadow-indigo-500/25 transition-all">
+          <span>＋</span> Thêm Video YouTube bất kỳ
+        </button>
+
+        <div class="mt-3 relative">
+          <input id="search-input" type="text" placeholder="Tìm bài học..." oninput="renderSidebar()"
+            class="w-full pl-8 pr-3 py-1.5 text-xs rounded-lg bg-slate-100 dark:bg-slate-800 border border-transparent focus:border-indigo-400 focus:bg-white dark:focus:bg-slate-900 outline-none transition-all">
+          <span class="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs">🔍</span>
+        </div>
+      </div>
+
+      <!-- Lesson Lists -->
+      <div class="flex-1 overflow-y-auto p-3 space-y-5">
+        <div>
+          <p class="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Thư viện YouTube của bạn</p>
+          <div id="custom-lessons-list" class="space-y-1"></div>
+        </div>
+        <div>
+          <p class="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Series Macro Economics (Có sẵn)</p>
+          <div id="builtin-lessons-list" class="space-y-1"></div>
+        </div>
+      </div>
+
+      <!-- Sidebar Footer -->
+      <div class="p-3 border-t border-slate-200 dark:border-slate-800 flex-none space-y-2 bg-slate-50/70 dark:bg-slate-900">
+        <div class="grid grid-cols-2 gap-2">
+          <button onclick="exportData()" class="py-1.5 px-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">⬇️ Export JSON</button>
+          <label class="py-1.5 px-2 text-xs font-medium rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors text-center cursor-pointer">
+            ⬆️ Import JSON
+            <input type="file" accept=".json" class="hidden" onchange="importData(event)">
+          </label>
+        </div>
+        <div class="flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400 px-1">
+          <span>Giọng đọc từ:</span>
+          <select id="voice-accent" onchange="saveAccent(this.value)" class="bg-transparent font-semibold text-indigo-600 dark:text-indigo-400 outline-none cursor-pointer">
+            <option value="en-GB" class="text-slate-900">UK (Anh)</option>
+            <option value="en-US" class="text-slate-900">US (Mỹ)</option>
+          </select>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Studio -->
+    <main class="flex-1 overflow-y-auto min-w-0">
+      <div class="max-w-5xl mx-auto p-4 sm:p-6 lg:p-8 space-y-6 pb-20">
+
+        <!-- Lesson Header -->
+        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
+          <div class="min-w-0">
+            <div class="flex flex-wrap items-center gap-2 mb-1.5">
+              <span id="lesson-category" class="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300">Macro Economics</span>
+              <span id="lesson-accent" class="text-xs text-slate-500 dark:text-slate-400"></span>
+            </div>
+            <h2 id="lesson-title" class="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white leading-tight"></h2>
+            <p id="lesson-subtitle" class="text-sm text-slate-500 dark:text-slate-400 mt-1"></p>
+          </div>
+          <div class="flex items-center gap-2 flex-none">
+            <a id="source-yt-link" href="#" target="_blank" rel="noopener" class="hidden px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-50 dark:bg-rose-950/50 text-rose-600 dark:text-rose-400 border border-rose-200 dark:border-rose-900 hover:bg-rose-100 transition-colors">▶ Mở YouTube gốc</a>
+            <button id="edit-lesson-btn" onclick="openEditModal()" class="hidden px-3 py-1.5 rounded-lg text-xs font-semibold border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 transition-colors">✏️ Sửa transcript</button>
+            <button id="delete-lesson-btn" onclick="deleteCurrentLesson()" class="hidden px-3 py-1.5 rounded-lg text-xs font-semibold border border-rose-200 dark:border-rose-900 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/40 transition-colors">🗑️</button>
+          </div>
+        </div>
+
+        <!-- Media Player Card -->
+        <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4">
+          <!-- HTML5 Audio Engine -->
+          <div id="audio-player-box" class="flex flex-col md:flex-row items-stretch md:items-center gap-4">
+            <div class="flex-1 space-y-2">
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-1.5">
+                  <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+                  Audio bản ngữ chất lượng cao
+                </span>
+                <div class="flex items-center gap-1.5">
+                  <button onclick="seekRelative(-5)" class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-mono text-[11px]">−5s</button>
+                  <button onclick="seekRelative(5)" class="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 font-mono text-[11px]">+5s</button>
+                </div>
+              </div>
+              <audio id="main-audio" controls class="w-full h-10"></audio>
+            </div>
+            <div class="w-full md:w-60 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+              <div class="flex items-center justify-between mb-1.5">
+                <span class="text-[11px] font-semibold text-slate-600 dark:text-slate-300">Tốc độ (Speed)</span>
+                <span id="audio-speed-display" class="text-[11px] font-mono font-bold text-indigo-600 dark:text-indigo-400">1.00x</span>
+              </div>
+              <input type="range" id="audio-speed-control" min="0.5" max="1.5" step="0.05" value="1" class="w-full accent-indigo-600 cursor-pointer">
+              <div class="flex justify-between mt-1.5 gap-1">
+                <button onclick="setPlaybackRate(0.75)" class="flex-1 text-[10px] py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-400">0.75x</button>
+                <button onclick="setPlaybackRate(1)" class="flex-1 text-[10px] py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-400">1.0x</button>
+                <button onclick="setPlaybackRate(1.25)" class="flex-1 text-[10px] py-0.5 rounded bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-400">1.25x</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- YouTube IFrame Engine -->
+          <div id="youtube-player-box" class="hidden space-y-3">
+            <div class="video-frame-wrap shadow-inner">
+              <div id="yt-player-mount"></div>
+            </div>
+            <div class="flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-slate-800/60 p-3 rounded-xl border border-slate-200 dark:border-slate-700">
+              <div class="flex items-center gap-1.5">
+                <button onclick="togglePlayPause()" class="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-semibold">⏯ Play/Pause</button>
+                <button onclick="seekRelative(-5)" class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-xs font-mono">−5s</button>
+                <button onclick="seekRelative(5)" class="px-2.5 py-1.5 rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-xs font-mono">+5s</button>
+                <button id="ab-loop-btn" onclick="clearLoop()" class="hidden px-2.5 py-1.5 rounded-lg bg-amber-100 dark:bg-amber-900/40 text-amber-800 dark:text-amber-300 border border-amber-300 dark:border-amber-700 text-xs font-semibold">🔁 Đang lặp câu • Tắt</button>
+              </div>
+              <div class="flex items-center gap-1.5">
+                <span class="text-[11px] font-semibold text-slate-500 dark:text-slate-400 mr-1">Speed:</span>
+                <button onclick="setPlaybackRate(0.5)" data-rate="0.5" class="yt-rate-btn px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">0.5x</button>
+                <button onclick="setPlaybackRate(0.75)" data-rate="0.75" class="yt-rate-btn px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">0.75x</button>
+                <button onclick="setPlaybackRate(1)" data-rate="1" class="yt-rate-btn px-2 py-1 text-xs rounded-md border border-indigo-500 bg-indigo-50 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-bold">1x</button>
+                <button onclick="setPlaybackRate(1.25)" data-rate="1.25" class="yt-rate-btn px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">1.25x</button>
+                <button onclick="setPlaybackRate(1.5)" data-rate="1.5" class="yt-rate-btn px-2 py-1 text-xs rounded-md border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">1.5x</button>
+              </div>
+            </div>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">💡 Phím tắt: <kbd class="px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 font-mono">Space</kbd> phát/dừng • Click mốc thời gian ở dòng transcript để tua ngay • Click 🔁 để lặp 1 câu khi Shadowing.</p>
+          </div>
+        </section>
+
+        <!-- Practice Level Controls -->
+        <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-3.5 sm:p-4">
+          <div class="flex flex-wrap items-center gap-2">
+            <button onclick="setLevel(0)" id="lvl-0" class="level-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all">Level 0: Full Text</button>
+            <button onclick="setLevel(1)" id="lvl-1" class="level-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all">Level 1: Che từ khóa</button>
+            <button onclick="setLevel(2)" id="lvl-2" class="level-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all">Level 2: Khó (~50%)</button>
+            <button onclick="setLevel(3)" id="lvl-3" class="level-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all">Level 3: Siêu khó (~80%)</button>
+            <button onclick="setLevel(4)" id="lvl-4" class="level-btn px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all sm:ml-auto">🚀 Level 4: Mindmap</button>
+          </div>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-2.5 px-1">
+            Mẹo học: <strong>Bôi đen</strong> bất kỳ từ/cụm tiếng Anh nào để dịch tức thì + nghe đọc + lưu thẳng vào bảng từ vựng bên dưới. Khi che chữ, <strong>chạm/di chuột</strong> vào ô xám để hé lộ.
+          </p>
+        </section>
+
+        <!-- Transcript Content Panel -->
+        <section id="transcript-panel" class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 sm:p-8 text-base sm:text-lg leading-relaxed text-slate-700 dark:text-slate-200 space-y-5"></section>
+
+        <!-- Mindmap Panel (Level 4) -->
+        <section id="mindmap-panel" class="hidden bg-gradient-to-br from-indigo-50/80 to-white dark:from-slate-900 dark:to-indigo-950/30 rounded-2xl border border-indigo-200 dark:border-indigo-900/60 shadow-sm p-5 sm:p-8 space-y-5"></section>
+
+        <!-- Optional Infographic Card -->
+        <section id="infographic-panel" class="hidden bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 space-y-3">
+          <div class="flex items-center justify-between gap-3">
+            <div>
+              <h3 id="info-title" class="font-bold text-slate-900 dark:text-white text-base"></h3>
+              <p id="info-caption" class="text-xs text-slate-500 dark:text-slate-400 mt-0.5"></p>
+            </div>
+            <button onclick="openLightbox()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-slate-100 dark:bg-slate-800 hover:bg-indigo-100 dark:hover:bg-indigo-900/50 text-slate-700 dark:text-slate-200 flex-none">🔍 Phóng to</button>
+          </div>
+          <img id="info-img" src="" alt="Infographic" onclick="openLightbox()" class="w-full max-h-96 object-cover rounded-xl border border-slate-200 dark:border-slate-700 cursor-zoom-in">
+        </section>
+
+        <!-- Key Vocabulary Table -->
+        <section class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-5 sm:p-6 space-y-4">
+          <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
+            <div>
+              <h3 class="text-lg font-bold text-slate-900 dark:text-white flex items-center gap-2">
+                <span>📚</span> Bảng Từ Vựng & Phiên Âm Cốt Lõi
+                <span id="vocab-count" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">0</span>
+              </h3>
+              <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Bấm biểu tượng 🔊 để nghe phát âm chuẩn • Bôi đen từ trong bài để thêm nhanh</p>
+            </div>
+            <button onclick="toggleAddVocabForm()" class="px-3 py-1.5 rounded-lg text-xs font-semibold bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 hover:bg-indigo-100 transition-colors flex-none self-start sm:self-auto">
+              ＋ Thêm từ mới
+            </button>
+          </div>
+
+          <!-- Inline Add Vocab Form -->
+          <form id="add-vocab-form" onsubmit="submitNewVocab(event)" class="hidden grid grid-cols-1 sm:grid-cols-12 gap-2.5 bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-xl border border-slate-200 dark:border-slate-700">
+            <input id="v-term" required placeholder="Từ / cụm tiếng Anh *" class="sm:col-span-3 px-3 py-2 text-xs rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500">
+            <input id="v-ipa" placeholder="Phiên âm IPA (tùy chọn)" class="sm:col-span-2 px-3 py-2 text-xs rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500 font-mono">
+            <input id="v-meaning" required placeholder="Nghĩa tiếng Việt *" class="sm:col-span-3 px-3 py-2 text-xs rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500">
+            <input id="v-context" placeholder="Câu ngữ cảnh (tùy chọn)" class="sm:col-span-3 px-3 py-2 text-xs rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500">
+            <button type="submit" class="sm:col-span-1 px-3 py-2 text-xs font-semibold rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white">Lưu</button>
+          </form>
+
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-sm">
+              <thead>
+                <tr class="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-700 text-slate-500 dark:text-slate-400 text-[11px] uppercase tracking-wider font-semibold">
+                  <th class="py-2.5 px-3">Thuật ngữ</th>
+                  <th class="py-2.5 px-3">IPA</th>
+                  <th class="py-2.5 px-3">Nghĩa tiếng Việt</th>
+                  <th class="py-2.5 px-3 hidden md:table-cell">Ngữ cảnh</th>
+                  <th class="py-2.5 px-2 w-10"></th>
+                </tr>
+              </thead>
+              <tbody id="vocab-tbody" class="divide-y divide-slate-100 dark:divide-slate-800"></tbody>
+            </table>
+          </div>
+        </section>
+
+      </div>
+    </main>
+  </div>
+
+  <!-- Modal: Add / Edit YouTube Video -->
+  <div id="yt-modal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-4" onclick="closeModal()">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+      <div class="px-6 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between flex-none">
+        <div>
+          <h3 id="modal-title" class="text-lg font-bold text-slate-900 dark:text-white">Thêm video YouTube mới</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400">Dán bất kỳ link YouTube nào (watch, youtu.be, shorts). Bài học sẽ lưu ngay trên trình duyệt của bạn.</p>
+        </div>
+        <button onclick="closeModal()" class="p-2 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">✕</button>
+      </div>
+
+      <form id="yt-form" onsubmit="saveYouTubeLesson(event)" class="p-6 overflow-y-auto space-y-4 flex-1">
+        <!-- URL + Preview -->
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Link YouTube hoặc Video ID *</label>
+          <input id="m-url" required oninput="previewYouTubeUrl(this.value)" placeholder="https://www.youtube.com/watch?v=... hoặc https://youtu.be/..."
+            class="w-full px-3.5 py-2.5 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:border-indigo-500 outline-none">
+          <div id="m-preview" class="hidden mt-2.5 flex items-center gap-3 p-2.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-900">
+            <img id="m-thumb" src="" alt="Thumbnail" class="w-24 h-14 object-cover rounded-lg flex-none">
+            <div class="min-w-0">
+              <p class="text-xs font-bold text-emerald-700 dark:text-emerald-400">✓ Đã nhận diện Video ID: <span id="m-vid-id" class="font-mono"></span></p>
+              <p class="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">Video sẽ nhúng trực tiếp với chỉnh tốc độ & lặp từng câu.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2">
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Tên bài học *</label>
+            <input id="m-title" required placeholder="VD: Fed Interest Rates Explained (CNBC)"
+              class="w-full px-3.5 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:border-indigo-500 outline-none">
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Chủ đề / Tag</label>
+            <input id="m-category" placeholder="VD: Finance, Tech..." value="YouTube Study"
+              class="w-full px-3.5 py-2 text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:border-indigo-500 outline-none">
+          </div>
+        </div>
+
+        <!-- Transcript Importer -->
+        <div class="space-y-2">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <label class="text-xs font-semibold text-slate-700 dark:text-slate-300">Transcript / Phụ đề (để bật Active Recall & Click-to-Seek)</label>
+            <div class="flex items-center gap-2">
+              <label class="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800 cursor-pointer hover:bg-indigo-100">
+                📄 Tải file .srt / .vtt / .txt
+                <input type="file" accept=".srt,.vtt,.txt" class="hidden" onchange="loadSubtitleFile(event)">
+              </label>
+            </div>
+          </div>
+
+          <textarea id="m-transcript" rows="7" oninput="updateParsePreview()"
+            placeholder="Cách nhanh nhất (miễn phí 100%):&#10;1. Mở video YouTube → bấm '...' → Show transcript (Hiện bản chép lời).&#10;2. Copy toàn bộ & dán thẳng vào đây! Hệ thống tự nhận diện cả dạng có timestamp:&#10;0:00 Welcome back everyone!&#10;0:05 Today we are talking about interest rates...&#10;&#10;Hoặc dán văn bản thường không có thời gian cũng chạy mượt!"
+            class="w-full px-3.5 py-2.5 text-xs font-mono leading-relaxed rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:border-indigo-500 outline-none"></textarea>
+
+          <div class="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <span id="parse-status" class="text-slate-500 dark:text-slate-400">Chưa nhập transcript (vẫn có thể lưu để xem video trước, bổ sung sau).</span>
+            <span class="text-slate-400">Dùng tool <code class="font-mono text-indigo-500">tools/fetch_youtube.py</code> nếu muốn kéo tự động bằng Python.</span>
+          </div>
+        </div>
+
+        <!-- Optional Mindmap Notes -->
+        <div>
+          <label class="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Dàn ý Mindmap / Ghi chú (tùy chọn — sửa được sau)</label>
+          <textarea id="m-notes" rows="3" placeholder="- Ý chính 1...&#10;- Ý chính 2..."
+            class="w-full px-3.5 py-2 text-xs rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 focus:border-indigo-500 outline-none"></textarea>
+        </div>
+
+        <div class="pt-2 flex items-center justify-end gap-2 border-t border-slate-200 dark:border-slate-800">
+          <button type="button" onclick="closeModal()" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800">Hủy</button>
+          <button type="submit" class="px-5 py-2 rounded-xl text-sm font-semibold bg-indigo-600 hover:bg-indigo-700 text-white shadow-sm">Lưu & Bắt đầu học</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- YouTube IFrame API -->
+  <script src="https://www.youtube.com/iframe_api"></script>
+  <script src="data.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>

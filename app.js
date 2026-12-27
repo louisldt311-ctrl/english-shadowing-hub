@@ -1860,6 +1860,7 @@ Return ONLY valid JSON matching the schema:
     if (e.code === 'Escape') {
       closeModal();
       closeSettingsModal();
+      closeVocabBankModal();
       closeLightbox();
       tooltip.style.display = 'none';
       return;
@@ -1881,6 +1882,121 @@ Return ONLY valid JSON matching the schema:
       toggleLoopLine(activeLineIdx >= 0 ? activeLineIdx : 0);
     }
   });
+
+  // --- Master Vocabulary Notebook (Global Vocab Bank) ---
+  let vbFilter = 'all';
+
+  function getMasterVocabList() {
+    const items = [];
+    // 1. ALL user-saved words across every lesson ID (including old removed built-in IDs!)
+    Object.entries(userVocab || {}).forEach(([lessonKey, arr]) => {
+      const lesson = getAllLessons().find(l => l.id === lessonKey);
+      const sourceLabel = lesson ? lesson.title : (lessonKey === 'global' ? 'Ghi chú riêng' : `Đã lưu (${lessonKey})`);
+      (arr || []).forEach((v, idx) => {
+        items.push({ ...v, origin: 'saved', lessonKey, idx, source: sourceLabel });
+      });
+    });
+    // 2. Vocab extracted from user's YouTube lessons
+    (customLessons || []).forEach(l => {
+      (l.vocab || []).forEach(v => {
+        items.push({ ...v, origin: 'youtube', source: l.title });
+      });
+    });
+    // 3. Restored Macro Economics Vocabulary Bank (37 curated terms)
+    (window.DEFAULT_VOCAB_BANK || []).forEach(v => {
+      items.push({ ...v, origin: 'macro', source: v.source || 'Macro Economics' });
+    });
+    return items;
+  }
+
+  window.openVocabBankModal = function () {
+    document.getElementById('vocab-bank-modal').classList.remove('hidden');
+    renderVocabBank();
+  };
+
+  window.closeVocabBankModal = function () {
+    document.getElementById('vocab-bank-modal').classList.add('hidden');
+  };
+
+  window.setVbFilter = function (f) {
+    vbFilter = f;
+    renderVocabBank();
+  };
+
+  window.renderVocabBank = function () {
+    const q = (document.getElementById('vb-search').value || '').toLowerCase().trim();
+    const all = getMasterVocabList();
+
+    ['all', 'saved', 'macro', 'youtube'].forEach(k => {
+      const btn = document.getElementById(`vbf-${k}`);
+      if (!btn) return;
+      btn.className = k === vbFilter
+        ? 'vbf-btn px-2.5 py-1.5 rounded-lg text-[11px] font-bold whitespace-nowrap bg-slate-900 dark:bg-indigo-600 text-white'
+        : 'vbf-btn px-2.5 py-1.5 rounded-lg text-[11px] font-semibold whitespace-nowrap bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300';
+    });
+
+    const filtered = all.filter(item => {
+      if (vbFilter !== 'all' && item.origin !== vbFilter) return false;
+      if (!q) return true;
+      return (item.term || '').toLowerCase().includes(q)
+        || (item.meaning || '').toLowerCase().includes(q)
+        || (item.context || '').toLowerCase().includes(q)
+        || (item.source || '').toLowerCase().includes(q);
+    });
+
+    document.getElementById('vb-total-count').textContent = filtered.length;
+    const tbody = document.getElementById('vb-tbody');
+
+    if (!filtered.length) {
+      tbody.innerHTML = `<tr><td colspan="5" class="py-10 text-center text-xs text-slate-400">Không tìm thấy từ vựng phù hợp.</td></tr>`;
+      return;
+    }
+
+    tbody.innerHTML = filtered.map(item => `
+      <tr class="hover:bg-indigo-50/40 dark:hover:bg-slate-800/60 transition-colors">
+        <td class="py-2.5 px-3 font-semibold text-indigo-700 dark:text-indigo-300">
+          <div class="flex items-center gap-1.5 flex-wrap">
+            <span>${escapeHtml(item.term)}</span>
+            <button data-word="${escapeHtml(item.term)}" onclick="speakWord(this.dataset.word)" class="text-slate-400 hover:text-indigo-600 p-0.5" title="Nghe đọc">🔊</button>
+            ${item.origin === 'saved' ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-900/50 text-emerald-700 dark:text-emerald-300 font-bold">Saved</span>` : ''}
+            ${item.origin === 'macro' ? `<span class="text-[9px] px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/50 text-indigo-700 dark:text-indigo-300 font-bold">Macro</span>` : ''}
+          </div>
+        </td>
+        <td class="py-2.5 px-3 font-mono text-xs text-slate-500 dark:text-slate-400">${escapeHtml(item.ipa || '—')}</td>
+        <td class="py-2.5 px-3 text-emerald-700 dark:text-emerald-400 font-medium">${escapeHtml(item.meaning)}</td>
+        <td class="py-2.5 px-3 text-xs text-slate-500 dark:text-slate-400 hidden md:table-cell">
+          <p class="italic">${escapeHtml(item.context || '—')}</p>
+          <p class="text-[10px] text-slate-400 mt-0.5">${escapeHtml(item.source || '')}</p>
+        </td>
+        <td class="py-2.5 px-2 text-right">
+          ${item.origin === 'saved' ? `<button onclick="removeGlobalVocab('${escapeHtml(item.lessonKey)}', ${item.idx})" class="text-slate-400 hover:text-rose-500 text-xs" title="Xóa">✕</button>` : ''}
+        </td>
+      </tr>
+    `).join('');
+  };
+
+  window.submitGlobalVocab = function (e) {
+    e.preventDefault();
+    const term = document.getElementById('gv-term').value.trim();
+    const ipa = document.getElementById('gv-ipa').value.trim();
+    const meaning = document.getElementById('gv-meaning').value.trim();
+    const context = document.getElementById('gv-context').value.trim();
+    if (!term || !meaning) return;
+    if (!userVocab.global) userVocab.global = [];
+    userVocab.global.unshift({ term, ipa, meaning, context });
+    saveJSON(STORAGE_KEYS.userVocab, userVocab);
+    e.target.reset();
+    renderVocabBank();
+    showToast(`✓ Đã thêm "${term}" vào Sổ từ vựng!`);
+  };
+
+  window.removeGlobalVocab = function (lessonKey, idx) {
+    if (!userVocab[lessonKey]) return;
+    userVocab[lessonKey].splice(idx, 1);
+    saveJSON(STORAGE_KEYS.userVocab, userVocab);
+    renderVocabBank();
+    if (currentLessonId === lessonKey) renderVocab(getLessonById(currentLessonId));
+  };
 
   // --- Boot ---
   initThemeAndStatus();

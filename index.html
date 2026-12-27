@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <meta name="theme-color" content="#4f46e5">
-  <title>Shadowing Hub v2 — YouTube + Gemini Auto-Transcript</title>
+  <title>Shadowing Hub v3 — YouTube Shadowing, Dịch & Phản biện AI</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=2.3">
+  <link rel="stylesheet" href="styles.css?v=3.0">
 </head>
 <body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 h-[100dvh] overflow-hidden flex flex-col">
 
@@ -49,7 +49,7 @@
       <div class="min-w-0 hidden sm:block">
         <div class="flex items-center gap-1.5">
           <span class="font-extrabold text-sm tracking-tight text-slate-900 dark:text-white">Shadowing Hub</span>
-          <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">v2.3 AI</span>
+          <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">v3.0 AI</span>
         </div>
       </div>
       <span class="text-slate-300 dark:text-slate-700 hidden md:inline">/</span>
@@ -87,14 +87,10 @@
         </div>
       </div>
 
-      <div class="flex-1 overflow-y-auto p-3 space-y-5">
+      <div class="flex-1 overflow-y-auto p-3 space-y-4">
         <div>
-          <p class="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Video YouTube của bạn</p>
+          <p class="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Thư viện Video của bạn</p>
           <div id="custom-lessons-list" class="space-y-1"></div>
-        </div>
-        <div>
-          <p class="px-2 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400 dark:text-slate-500">Series Macro Economics (Có sẵn)</p>
-          <div id="builtin-lessons-list" class="space-y-1"></div>
         </div>
       </div>
 
@@ -119,8 +115,43 @@
     <!-- Main Split-Screen Workspace -->
     <main class="flex-1 min-w-0 flex flex-col overflow-hidden">
 
-      <!-- Split area: Mobile = stacked (player pinned top, transcript scrolls), Desktop = 2 columns -->
-      <div class="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 overflow-hidden">
+      <!-- Clean Empty State (when no lessons saved yet) -->
+      <div id="empty-state" class="hidden flex-1 overflow-y-auto flex items-center justify-center p-6">
+        <div class="max-w-xl w-full bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-lg p-7 sm:p-10 text-center space-y-6">
+          <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white text-3xl flex items-center justify-center shadow-lg shadow-indigo-500/25">🎧</div>
+          <div class="space-y-2">
+            <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">Học tiếng Anh từ mọi video YouTube</h2>
+            <p class="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
+              Dán 1 link YouTube bất kỳ → Gemini tự bóc <strong>Transcript song ngữ</strong>, <strong>Mindmap</strong>, <strong>Từ vựng IPA</strong> và <strong>Phân tích & Phản biện tiếng Việt</strong>.
+            </p>
+          </div>
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left text-xs">
+            <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
+              <p class="font-bold text-indigo-600 dark:text-indigo-400">1. Cài Gemini Key</p>
+              <p class="text-slate-500 dark:text-slate-400">Lưu riêng trên máy bà (localStorage), miễn phí tại AI Studio.</p>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
+              <p class="font-bold text-indigo-600 dark:text-indigo-400">2. Dán link YouTube</p>
+              <p class="text-slate-500 dark:text-slate-400">Chọn đoạn phút muốn học (VD: 0:00 → 3:00) cho nhanh.</p>
+            </div>
+            <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
+              <p class="font-bold text-indigo-600 dark:text-indigo-400">3. Shadow + Phản biện</p>
+              <p class="text-slate-500 dark:text-slate-400">Tự dừng cuối câu, dịch song ngữ, lật giả định ngầm & debate.</p>
+            </div>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-3 pt-1">
+            <button onclick="openAddModal()" class="px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white text-sm font-bold shadow-md shadow-indigo-500/25 transition-all">
+              ✨ Thêm Video YouTube đầu tiên
+            </button>
+            <button onclick="openSettingsModal()" class="px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200">
+              ⚙️ Cài Gemini Key
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Split area: Mobile = stacked (player pinned top, content scrolls), Desktop = 2 columns -->
+      <div id="studio-workspace" class="flex-1 min-h-0 flex flex-col lg:grid lg:grid-cols-12 overflow-hidden">
 
         <!-- LEFT COLUMN: Player + Controls + Meta -->
         <section class="lg:col-span-5 xl:col-span-5 flex-none lg:h-full lg:overflow-y-auto bg-white lg:bg-transparent dark:bg-slate-900 lg:dark:bg-transparent border-b lg:border-b-0 lg:border-r border-slate-200 dark:border-slate-800 p-3 sm:p-4 lg:p-5 space-y-3 sm:space-y-4">
@@ -231,9 +262,10 @@
           <div class="flex-none bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-3 sm:px-5 py-2.5 space-y-2">
             <div class="flex items-center justify-between gap-2">
               <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
-                <button onclick="switchTab('transcript')" id="tab-transcript" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all">📝 Transcript</button>
-                <button onclick="switchTab('mindmap')" id="tab-mindmap" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all">🧠 Mindmap</button>
-                <button onclick="switchTab('vocab')" id="tab-vocab" class="tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1">
+                <button onclick="switchTab('transcript')" id="tab-transcript" class="tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all">📝 Transcript</button>
+                <button onclick="switchTab('analysis')" id="tab-analysis" class="tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all">🇻🇳 Dịch & Phản biện</button>
+                <button onclick="switchTab('mindmap')" id="tab-mindmap" class="tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all">🧠 Mindmap</button>
+                <button onclick="switchTab('vocab')" id="tab-vocab" class="tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1">
                   📚 Từ vựng <span id="vocab-tab-count" class="px-1.5 py-0.5 text-[10px] rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">0</span>
                 </button>
               </div>
@@ -247,7 +279,7 @@
               <button onclick="setLevel(1)" id="lvl-1" class="level-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all">L1 Từ khóa</button>
               <button onclick="setLevel(2)" id="lvl-2" class="level-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all">L2 ~50%</button>
               <button onclick="setLevel(3)" id="lvl-3" class="level-btn px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all">L3 ~80%</button>
-              <span class="text-[10px] text-slate-400 hidden md:inline ml-auto flex-none">Chạm ô xám để hé lộ</span>
+              <button onclick="toggleInlineVi()" id="inline-vi-btn" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 ml-auto flex-none">🇻🇳 Dịch dưới câu</button>
             </div>
           </div>
 
@@ -255,6 +287,9 @@
           <div class="flex-1 overflow-y-auto p-3 sm:p-5 pb-20">
             <!-- Transcript Panel -->
             <div id="transcript-panel" class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-6 text-[15px] sm:text-base leading-relaxed text-slate-700 dark:text-slate-200 space-y-4"></div>
+
+            <!-- Vietnamese Translation & Critical Analysis Panel -->
+            <div id="analysis-panel" class="hidden space-y-4"></div>
 
             <!-- Mindmap Panel -->
             <div id="mindmap-panel" class="hidden space-y-4"></div>
@@ -384,7 +419,7 @@
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div>
               <p class="text-xs font-extrabold text-indigo-900 dark:text-indigo-200">✨ Tự động lấy bằng Gemini AI</p>
-              <p class="text-[11px] text-slate-600 dark:text-slate-400">Lấy luôn: <strong>Transcript có timestamp + Mindmap + 8–12 Từ vựng IPA</strong></p>
+              <p class="text-[11px] text-slate-600 dark:text-slate-400">Lấy trọn bộ: <strong>Transcript song ngữ Anh-Việt + Phân tích & Phản biện + Mindmap + Từ vựng IPA</strong></p>
             </div>
             <button type="button" onclick="openSettingsModal()" class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">⚙️ Chỉnh API Key</button>
           </div>
@@ -454,7 +489,7 @@
 
   <!-- YouTube IFrame API -->
   <script src="https://www.youtube.com/iframe_api"></script>
-  <script src="data.js?v=2.3"></script>
-  <script src="app.js?v=2.3"></script>
+  <script src="data.js?v=3.0"></script>
+  <script src="app.js?v=3.0"></script>
 </body>
 </html>

@@ -27,11 +27,12 @@
   let userVocab = loadJSON(STORAGE_KEYS.userVocab, {});
   let lessonNotes = loadJSON(STORAGE_KEYS.lessonNotes, {});
   let currentAccent = localStorage.getItem(STORAGE_KEYS.accent) || 'en-GB';
-  let currentLessonId = localStorage.getItem(STORAGE_KEYS.lastLessonId) || 'vietnam-boom-5-years';
+  let currentLessonId = localStorage.getItem(STORAGE_KEYS.lastLessonId) || '';
   let currentLevel = 0;
   let currentTab = 'transcript';
+  let showInlineVi = false;
   let editingLessonId = null;
-  let pendingAiData = null; // { mindmap, mindmapTakeaway, vocab }
+  let pendingAiData = null; // { mindmap, mindmapTakeaway, vocab, translation, analysis, lineTranslations, aiGenerated }
 
   // YouTube Player State
   let ytApiReady = false;
@@ -77,7 +78,7 @@
     return [...customLessons, ...(window.DEFAULT_LESSONS || [])];
   }
   function getLessonById(id) {
-    return getAllLessons().find(l => l.id === id) || (window.DEFAULT_LESSONS || [])[0];
+    return getAllLessons().find(l => l.id === id) || getAllLessons()[0] || null;
   }
 
   let toastTimer = null;
@@ -275,25 +276,40 @@
     bd.classList.toggle('hidden', !open);
   };
 
-  // --- Tabs (Transcript / Mindmap / Vocab) ---
+  // --- Tabs (Transcript / Analysis / Mindmap / Vocab) ---
   window.switchTab = function (tab) {
     currentTab = tab;
     const panels = {
       transcript: document.getElementById('transcript-panel'),
+      analysis: document.getElementById('analysis-panel'),
       mindmap: document.getElementById('mindmap-panel'),
       vocab: document.getElementById('vocab-panel')
     };
     Object.entries(panels).forEach(([k, el]) => {
-      el.classList.toggle('hidden', k !== tab);
+      if (el) el.classList.toggle('hidden', k !== tab);
     });
     document.getElementById('recall-strip').classList.toggle('hidden', tab !== 'transcript');
 
-    ['transcript', 'mindmap', 'vocab'].forEach(k => {
+    ['transcript', 'analysis', 'mindmap', 'vocab'].forEach(k => {
       const btn = document.getElementById(`tab-${k}`);
+      if (!btn) return;
       const active = k === tab;
       btn.className = active
-        ? 'tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all bg-slate-900 dark:bg-indigo-600 text-white shadow-sm flex items-center gap-1'
-        : 'tab-btn px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1';
+        ? 'tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all bg-slate-900 dark:bg-indigo-600 text-white shadow-sm flex items-center gap-1'
+        : 'tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1';
+    });
+  };
+
+  window.toggleInlineVi = function () {
+    showInlineVi = !showInlineVi;
+    const btn = document.getElementById('inline-vi-btn');
+    if (btn) {
+      btn.className = showInlineVi
+        ? 'px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all border border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 ml-auto flex-none'
+        : 'px-2.5 py-1 rounded-lg text-[11px] font-semibold whitespace-nowrap transition-all border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300 ml-auto flex-none';
+    }
+    document.querySelectorAll('.inline-vi-text').forEach(el => {
+      el.classList.toggle('hidden', !showInlineVi);
     });
   };
 
@@ -301,7 +317,6 @@
   window.renderSidebar = function () {
     const q = (document.getElementById('search-input').value || '').toLowerCase().trim();
     const customBox = document.getElementById('custom-lessons-list');
-    const builtinBox = document.getElementById('builtin-lessons-list');
 
     const match = l =>
       !q ||
@@ -328,15 +343,10 @@
       `;
     };
 
-    const fCustom = customLessons.filter(match);
+    const fCustom = getAllLessons().filter(match);
     customBox.innerHTML = fCustom.length
       ? fCustom.map(makeItem).join('')
-      : `<p class="px-3 py-2 text-[11px] text-slate-400 dark:text-slate-500 italic">Chưa có video nào. Bấm "✨ Thêm Video YouTube" để Gemini tự bóc transcript!</p>`;
-
-    const fBuiltin = (window.DEFAULT_LESSONS || []).filter(match);
-    builtinBox.innerHTML = fBuiltin.length
-      ? fBuiltin.map(makeItem).join('')
-      : `<p class="px-3 py-2 text-[11px] text-slate-400 italic">Không tìm thấy bài phù hợp.</p>`;
+      : `<p class="px-3 py-3 text-[11px] text-slate-400 dark:text-slate-500 italic">Chưa có video nào. Bấm "✨ Thêm Video YouTube" để bắt đầu nhé!</p>`;
   };
 
   // --- YouTube IFrame API ---
@@ -512,15 +522,31 @@
   };
 
   // --- Select & Render Lesson ---
+  function showEmptyState() {
+    currentLessonId = '';
+    document.getElementById('empty-state').classList.remove('hidden');
+    document.getElementById('studio-workspace').classList.add('hidden');
+    document.getElementById('topbar-lesson-title').textContent = 'Chưa có bài học';
+    if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
+    audioEl.pause();
+    renderSidebar();
+  }
+
   window.selectLesson = function (id) {
-    currentLessonId = id;
-    localStorage.setItem(STORAGE_KEYS.lastLessonId, id);
+    const lesson = getLessonById(id);
+    if (!lesson) {
+      showEmptyState();
+      return;
+    }
+
+    document.getElementById('empty-state').classList.add('hidden');
+    document.getElementById('studio-workspace').classList.remove('hidden');
+
+    currentLessonId = lesson.id;
+    localStorage.setItem(STORAGE_KEYS.lastLessonId, lesson.id);
     clearLoop();
     activeLineIdx = -1;
     lastAutoPausedLineIdx = -1;
-
-    const lesson = getLessonById(id);
-    if (!lesson) return;
 
     document.getElementById('topbar-lesson-title').textContent = lesson.title;
     document.getElementById('lesson-category').textContent = lesson.category || 'English Study';
@@ -566,6 +592,7 @@
     }
 
     renderTranscript(lesson);
+    renderAnalysis(lesson);
     renderMindmap(lesson);
     renderVocab(lesson);
     setLevel(currentLevel);
@@ -607,12 +634,213 @@
               class="text-[11px] text-slate-400 hover:text-amber-500 transition-colors leading-none">🔁</button>
           </div>
         ` : ''}
-        <p class="flex-1 text-[15px] leading-relaxed">${renderMaskedLine(line.text, i)}</p>
+        <div class="flex-1 space-y-1">
+          <p class="text-[15px] leading-relaxed">${renderMaskedLine(line.text, i)}</p>
+          ${line.vi ? `<p class="inline-vi-text ${showInlineVi ? '' : 'hidden'} text-xs sm:text-[13px] text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 px-2.5 py-1 rounded-lg">${escapeHtml(line.vi)}</p>` : ''}
+        </div>
       </div>
     `).join('');
 
     bindPeekHandlers(panel);
   }
+
+  // --- Vietnamese Translation + Critical Analysis Panel ---
+  function renderAnalysis(lesson) {
+    const panel = document.getElementById('analysis-panel');
+    if (!panel) return;
+    const analysis = lesson.analysis || null;
+    const translation = lesson.translation || '';
+
+    if (!analysis && !translation) {
+      panel.innerHTML = `
+        <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-8 text-center space-y-3">
+          <p class="text-4xl">🇻🇳</p>
+          <p class="font-bold text-slate-900 dark:text-white text-base">Chưa có bản Dịch & Phân tích phản biện</p>
+          <p class="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">Bấm nút bên dưới để Gemini dịch mượt toàn bộ bài sang tiếng Việt, bóc luận điểm cốt lõi (BLUF), lật giả định ngầm và đặt câu hỏi phản biện!</p>
+          <button id="analyze-now-btn" onclick="generateAnalysisForCurrentLesson()" class="px-4 py-2.5 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white text-xs font-bold shadow-sm">
+            ✨ Dịch & Phân tích phản biện ngay
+          </button>
+          <p id="analyze-now-status" class="hidden text-[11px] font-medium mt-2"></p>
+        </div>
+      `;
+      return;
+    }
+
+    const keyInsights = Array.isArray(analysis?.keyInsights) ? analysis.keyInsights : [];
+    const assumptions = Array.isArray(analysis?.hiddenAssumptions) ? analysis.hiddenAssumptions : [];
+    const questions = Array.isArray(analysis?.criticalQuestions) ? analysis.criticalQuestions : [];
+
+    panel.innerHTML = `
+      <div class="space-y-4">
+        ${analysis?.summary ? `
+          <div class="bg-gradient-to-br from-indigo-600 to-violet-700 text-white rounded-2xl p-4 sm:p-5 shadow-sm space-y-1.5">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-bold uppercase tracking-wider bg-white/20 px-2 py-0.5 rounded-full">BLUF • Kết luận cốt lõi</span>
+              <button id="analyze-now-btn" onclick="generateAnalysisForCurrentLesson()" class="text-[11px] font-semibold bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-lg">🔄 Phân tích lại</button>
+            </div>
+            <p class="text-sm sm:text-[15px] leading-relaxed font-medium">${escapeHtml(analysis.summary)}</p>
+            <p id="analyze-now-status" class="hidden text-[11px] bg-white/15 rounded-lg px-2.5 py-1 mt-2"></p>
+          </div>
+        ` : ''}
+
+        ${translation ? `
+          <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-2">
+            <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-2">
+              <h3 class="font-bold text-slate-900 dark:text-white text-sm sm:text-base">🇻🇳 Bản dịch tiếng Việt tự nhiên</h3>
+              <button onclick="copyText(getLessonTranslation())" class="text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline">📋 Copy</button>
+            </div>
+            <p class="text-sm leading-relaxed text-slate-700 dark:text-slate-300 whitespace-pre-line">${escapeHtml(translation)}</p>
+          </div>
+        ` : ''}
+
+        ${keyInsights.length ? `
+          <div class="bg-white dark:bg-slate-900 rounded-2xl border border-emerald-200 dark:border-emerald-900/60 shadow-sm p-4 sm:p-5 space-y-2.5">
+            <h3 class="font-bold text-emerald-800 dark:text-emerald-300 text-sm sm:text-base">💡 Phân tích luận điểm chính ("So What?")</h3>
+            <ul class="space-y-2 text-sm text-slate-700 dark:text-slate-300">
+              ${keyInsights.map(item => `<li class="flex items-start gap-2"><span class="text-emerald-500 mt-0.5 flex-none">▸</span><span>${escapeHtml(item)}</span></li>`).join('')}
+            </ul>
+          </div>
+        ` : ''}
+
+        ${assumptions.length ? `
+          <div class="bg-amber-50/80 dark:bg-amber-950/30 rounded-2xl border border-amber-200 dark:border-amber-900/60 p-4 sm:p-5 space-y-2.5">
+            <h3 class="font-bold text-amber-900 dark:text-amber-300 text-sm sm:text-base">⚠️ Giả định ngầm & Điểm yếu logic (Critical Challenge)</h3>
+            <ul class="space-y-2 text-sm text-amber-950/90 dark:text-amber-100/90">
+              ${assumptions.map(item => `<li class="flex items-start gap-2"><span class="text-amber-600 dark:text-amber-400 mt-0.5 flex-none">!</span><span>${escapeHtml(item)}</span></li>`).join('')}
+            </ul>
+          </div>
+        ` : ''}
+
+        ${questions.length ? `
+          <div class="bg-white dark:bg-slate-900 rounded-2xl border border-rose-200 dark:border-rose-900/60 shadow-sm p-4 sm:p-5 space-y-3">
+            <h3 class="font-bold text-rose-800 dark:text-rose-300 text-sm sm:text-base">🥊 Câu hỏi Phản biện & Gợi ý luyện Debate</h3>
+            <div class="space-y-3">
+              ${questions.map((q, idx) => `
+                <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1.5">
+                  <p class="text-xs font-bold text-rose-600 dark:text-rose-400">Debate ${idx + 1}</p>
+                  <p class="text-sm font-semibold text-slate-900 dark:text-white">${escapeHtml(typeof q === 'string' ? q : (q.questionVi || ''))}</p>
+                  ${q.questionEn ? `
+                    <div class="flex items-start gap-1.5 text-xs text-indigo-700 dark:text-indigo-300 font-medium italic">
+                      <span>"${escapeHtml(q.questionEn)}"</span>
+                      <button data-word="${escapeHtml(q.questionEn)}" onclick="speakWord(this.dataset.word)" class="flex-none hover:scale-110 transition-transform" title="Nghe câu hỏi">🔊</button>
+                    </div>
+                  ` : ''}
+                  ${q.counterAngle ? `<p class="text-xs text-slate-600 dark:text-slate-400 pt-1"><strong>Gợi ý phản biện:</strong> ${escapeHtml(q.counterAngle)}</p>` : ''}
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  window.getLessonTranslation = function () {
+    return getLessonById(currentLessonId)?.translation || '';
+  };
+
+  window.copyText = function (text) {
+    if (!text) return;
+    navigator.clipboard.writeText(text)
+      .then(() => showToast('✓ Đã copy!'))
+      .catch(() => showToast('Không copy được clipboard.'));
+  };
+
+  window.generateAnalysisForCurrentLesson = async function () {
+    const lesson = customLessons.find(l => l.id === currentLessonId);
+    if (!lesson) return;
+    const text = lesson.plainText || (lesson.lines || []).map(l => l.text).join(' ');
+    if (!text.trim()) return showToast('Bài học chưa có transcript để dịch & phân tích!');
+
+    const apiKey = getGeminiKey();
+    if (!apiKey) {
+      openSettingsModal();
+      showToast('Hãy dán Gemini API Key trước nha!');
+      return;
+    }
+
+    const btn = document.getElementById('analyze-now-btn');
+    const status = document.getElementById('analyze-now-status');
+    if (btn) btn.disabled = true;
+    if (status) {
+      status.classList.remove('hidden');
+      status.textContent = '⏳ Gemini đang dịch & phân tích phản biện...';
+    }
+
+    const schema = {
+      type: 'OBJECT',
+      required: ['translation', 'analysis'],
+      properties: {
+        translation: { type: 'STRING' },
+        analysis: {
+          type: 'OBJECT',
+          required: ['summary', 'keyInsights', 'hiddenAssumptions', 'criticalQuestions'],
+          properties: {
+            summary: { type: 'STRING' },
+            keyInsights: { type: 'ARRAY', items: { type: 'STRING' } },
+            hiddenAssumptions: { type: 'ARRAY', items: { type: 'STRING' } },
+            criticalQuestions: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                required: ['questionVi', 'questionEn', 'counterAngle'],
+                properties: {
+                  questionVi: { type: 'STRING' },
+                  questionEn: { type: 'STRING' },
+                  counterAngle: { type: 'STRING' }
+                }
+              }
+            }
+          }
+        }
+      }
+    };
+
+    const prompt = `Bạn là giáo sư Harvard MBA kiêm coach phản biện tiếng Anh cho người Việt.
+Hãy dịch mượt và phân tích phản biện đoạn transcript sau đây (tiêu đề: "${lesson.title}"):
+
+1. translation: Bản dịch tiếng Việt tự nhiên, dễ hiểu (không dịch word-by-word).
+2. analysis.summary: Kết luận cốt lõi (BLUF) trong 2-3 câu sắc bén.
+3. analysis.keyInsights: 3-4 luận điểm chính kèm hàm ý thực tế ("So What?").
+4. analysis.hiddenAssumptions: 2-3 giả định ngầm, thiên kiến hoặc điểm gãy logic của người nói.
+5. analysis.criticalQuestions: 2-3 câu hỏi phản biện sắc bén gồm câu hỏi tiếng Việt (questionVi), câu hỏi tiếng Anh chuẩn Debate (questionEn), và gợi ý hướng phản biện (counterAngle).
+
+Transcript:
+${text.slice(0, 8000)}`;
+
+    try {
+      const models = [...new Set([getGeminiModel(), 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.5-flash'])];
+      let result = null;
+      let lastErr = null;
+      for (const m of models) {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0.3 }
+          })
+        });
+        const j = await res.json().catch(() => ({}));
+        if (res.ok) { result = j; break; }
+        lastErr = new Error(j?.error?.message || `HTTP ${res.status}`);
+        if (res.status === 401 || res.status === 403) throw lastErr;
+      }
+      if (!result) throw lastErr || new Error('Không thể kết nối Gemini.');
+      const raw = result?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+      const parsed = extractJsonFromText(raw);
+      lesson.translation = parsed.translation || '';
+      lesson.analysis = parsed.analysis || null;
+      saveJSON(STORAGE_KEYS.customLessons, customLessons);
+      renderAnalysis(lesson);
+      showToast('🎉 Đã dịch & phân tích phản biện xong!');
+    } catch (err) {
+      if (status) status.textContent = `❌ Lỗi: ${err.message}`;
+      showToast(`❌ ${err.message}`);
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  };
 
   function bindPeekHandlers(container) {
     container.querySelectorAll('.blank-1, .blank-2, .blank-3').forEach(el => {
@@ -1110,35 +1338,22 @@ ${fullText.slice(0, 6000)}`;
       ? `This request is clipped to the segment from ${startStr || '0:00'} to ${endStr || 'the end'}. Report each line "time" as integer seconds relative to the START OF THIS CLIP (starting near 0).`
       : `Transcribe the spoken English content cleanly (keep up to the first 5-8 minutes if the video is very long so JSON completes quickly).`;
 
-    const prompt = `You are an English shadowing coach for Vietnamese learners. Listen carefully to this YouTube video clip.
+    const prompt = `You are an English shadowing coach & Harvard MBA critical-thinking analyst for Vietnamese learners. Listen carefully to this YouTube video clip.
 ${rangeNote}
 
-Return ONLY valid JSON with this exact schema:
-{
-  "title": "Concise descriptive English title",
-  "category": "1-2 word topic tag (e.g., Macro Economics, Tech, Career)",
-  "lines": [
-    { "time": 0, "text": "Exact spoken English sentence (~8-20 words)." }
-  ],
-  "mindmap": [
-    {
-      "heading": "1. Main point title in Vietnamese",
-      "bullets": [
-        "Short Vietnamese bullet with <strong>English keyword</strong> in bold"
-      ]
-    }
-  ],
-  "mindmapTakeaway": "One punchy summary quote from the clip",
-  "vocab": [
-    {
-      "term": "high-value English word or collocation",
-      "ipa": "/IPA/",
-      "meaning": "Natural Vietnamese translation",
-      "context": "Short phrase from the clip"
-    }
-  ]
-}
-Output strictly valid JSON only (no markdown fences).`;
+Return ONLY valid JSON matching the schema:
+- title: concise English title
+- category: 1-2 word topic tag (e.g., Macro Economics, Tech, Career, Psychology)
+- lines: array of { time (integer seconds from start of this clip), text (exact English sentence ~8-20 words), vi (natural Vietnamese translation of that exact sentence) }
+- translation: smooth, natural full Vietnamese translation of the clip
+- analysis:
+  - summary: BLUF core conclusion in Vietnamese (2-3 sharp sentences)
+  - keyInsights: 3-4 Vietnamese bullets explaining key insights + practical "So What?"
+  - hiddenAssumptions: 2-3 Vietnamese bullets challenging hidden assumptions, biases, or logical gaps
+  - criticalQuestions: 2-3 debate challenges { questionVi, questionEn, counterAngle (Vietnamese counter-argument hint) }
+- mindmap: 3-4 cards { heading (Vietnamese title), bullets (Vietnamese bullets with <strong>English keyword</strong>) }
+- mindmapTakeaway: one punchy summary quote
+- vocab: 8-12 useful terms/collocations { term, ipa, meaning (Vietnamese), context }`;
 
     // Cap fallback chain to 4 fast candidates so user never waits minutes
     const selOptions = [...document.getElementById('s-gemini-model').options].map(o => o.value);
@@ -1147,7 +1362,7 @@ Output strictly valid JSON only (no markdown fences).`;
 
     const responseSchema = {
       type: 'OBJECT',
-      required: ['title', 'category', 'lines', 'mindmap', 'mindmapTakeaway', 'vocab'],
+      required: ['title', 'category', 'lines', 'translation', 'analysis', 'mindmap', 'mindmapTakeaway', 'vocab'],
       properties: {
         title: { type: 'STRING' },
         category: { type: 'STRING' },
@@ -1155,10 +1370,33 @@ Output strictly valid JSON only (no markdown fences).`;
           type: 'ARRAY',
           items: {
             type: 'OBJECT',
-            required: ['time', 'text'],
+            required: ['time', 'text', 'vi'],
             properties: {
               time: { type: 'INTEGER' },
-              text: { type: 'STRING' }
+              text: { type: 'STRING' },
+              vi: { type: 'STRING' }
+            }
+          }
+        },
+        translation: { type: 'STRING' },
+        analysis: {
+          type: 'OBJECT',
+          required: ['summary', 'keyInsights', 'hiddenAssumptions', 'criticalQuestions'],
+          properties: {
+            summary: { type: 'STRING' },
+            keyInsights: { type: 'ARRAY', items: { type: 'STRING' } },
+            hiddenAssumptions: { type: 'ARRAY', items: { type: 'STRING' } },
+            criticalQuestions: {
+              type: 'ARRAY',
+              items: {
+                type: 'OBJECT',
+                required: ['questionVi', 'questionEn', 'counterAngle'],
+                properties: {
+                  questionVi: { type: 'STRING' },
+                  questionEn: { type: 'STRING' },
+                  counterAngle: { type: 'STRING' }
+                }
+              }
             }
           }
         },
@@ -1326,11 +1564,15 @@ Output strictly valid JSON only (no markdown fences).`;
       const rawLines = parsed.lines || parsed.transcript || parsed.segments || parsed.subtitles || [];
       const offsetShift = startSec !== null ? Math.floor(startSec) : 0;
       const lines = (Array.isArray(rawLines) ? rawLines : []).map(l => {
-        if (typeof l === 'string') return { time: null, text: l.trim() };
+        if (typeof l === 'string') return { time: null, text: l.trim(), vi: '' };
         const tRaw = l.time ?? l.start ?? l.timestamp ?? 0;
         const rawTime = typeof tRaw === 'number' ? Math.max(0, Math.floor(tRaw)) : (parseTimeStr(tRaw) ?? 0);
         const adjusted = (offsetShift > 0 && rawTime < offsetShift) ? rawTime + offsetShift : rawTime;
-        return { time: adjusted, text: String(l.text || l.sentence || l.content || '').trim() };
+        return {
+          time: adjusted,
+          text: String(l.text || l.sentence || l.content || '').trim(),
+          vi: String(l.vi || l.translation || '').trim()
+        };
       }).filter(l => l.text);
 
       const rawMindmap = parsed.mindmap || parsed.mind_map || parsed.outline || [];
@@ -1350,13 +1592,17 @@ Output strictly valid JSON only (no markdown fences).`;
         mindmap: Array.isArray(rawMindmap) ? rawMindmap : [],
         mindmapTakeaway: parsed.mindmapTakeaway || parsed.takeaway || '',
         vocab: Array.isArray(rawVocab) ? rawVocab : [],
+        translation: parsed.translation || '',
+        analysis: parsed.analysis || null,
+        lineTranslations: lines.map(l => l.vi || ''),
         aiGenerated: true
       };
 
       document.getElementById('manual-details').open = true;
       const elapsed = Math.floor((Date.now() - startClock) / 1000);
-      setAiStatus(`✅ Xong trong ${elapsed}s (${usedModel})! Đã lấy ${lines.length} câu, ${pendingAiData.mindmap.length} thẻ Mindmap & ${pendingAiData.vocab.length} từ vựng IPA!`, 'ok');
-      showToast('🎉 Gemini đã bóc xong Transcript + Mindmap + Từ vựng!');
+      const analysisTag = pendingAiData.analysis ? ' + Dịch & Phản biện' : '';
+      setAiStatus(`✅ Xong trong ${elapsed}s (${usedModel})! Đã lấy ${lines.length} câu song ngữ, ${pendingAiData.mindmap.length} Mindmap, ${pendingAiData.vocab.length} từ vựng${analysisTag}!`, 'ok');
+      showToast('🎉 Đã bóc xong trọn bộ học & phản biện!');
     } catch (err) {
       if (!userCancelledFetch) setAiStatus(`❌ Lỗi: ${err.message}`, 'err');
     } finally {
@@ -1387,8 +1633,16 @@ Output strictly valid JSON only (no markdown fences).`;
     const lesson = customLessons.find(l => l.id === currentLessonId);
     if (!lesson) return;
     editingLessonId = lesson.id;
-    pendingAiData = lesson.mindmap || lesson.vocab?.length
-      ? { mindmap: lesson.mindmap || [], mindmapTakeaway: lesson.mindmapTakeaway || '', vocab: lesson.vocab || [], aiGenerated: !!lesson.aiGenerated }
+    pendingAiData = (lesson.mindmap?.length || lesson.vocab?.length || lesson.analysis || lesson.translation)
+      ? {
+          mindmap: lesson.mindmap || [],
+          mindmapTakeaway: lesson.mindmapTakeaway || '',
+          vocab: lesson.vocab || [],
+          translation: lesson.translation || '',
+          analysis: lesson.analysis || null,
+          lineTranslations: (lesson.lines || []).map(l => l.vi || ''),
+          aiGenerated: !!lesson.aiGenerated
+        }
       : null;
     document.getElementById('modal-title').textContent = 'Chỉnh sửa bài học YouTube';
     document.getElementById('m-url').value = lesson.sourceUrl || lesson.videoId;
@@ -1464,7 +1718,12 @@ Output strictly valid JSON only (no markdown fences).`;
 
     const category = document.getElementById('m-category').value.trim() || 'YouTube Study';
     const rawTranscript = document.getElementById('m-transcript').value;
-    const lines = parseTranscript(rawTranscript);
+    const rawParsedLines = parseTranscript(rawTranscript);
+    const lineVi = pendingAiData?.lineTranslations || [];
+    const lines = rawParsedLines.map((l, i) => ({
+      ...l,
+      vi: (lineVi.length === rawParsedLines.length ? lineVi[i] : (l.vi || ''))
+    }));
     const id = editingLessonId || `yt-${videoId}-${Date.now()}`;
 
     const lessonObj = {
@@ -1479,6 +1738,8 @@ Output strictly valid JSON only (no markdown fences).`;
       rawTranscript,
       lines,
       plainText: lines.map(l => l.text).join(' '),
+      translation: pendingAiData?.translation || '',
+      analysis: pendingAiData?.analysis || null,
       mindmap: pendingAiData?.mindmap || [],
       mindmapTakeaway: pendingAiData?.mindmapTakeaway || '',
       vocab: pendingAiData?.vocab || [],
@@ -1506,7 +1767,7 @@ Output strictly valid JSON only (no markdown fences).`;
     if (!confirm(`Xóa "${lesson.title}" khỏi thư viện?`)) return;
     customLessons = customLessons.filter(l => l.id !== currentLessonId);
     saveJSON(STORAGE_KEYS.customLessons, customLessons);
-    selectLesson('vietnam-boom-5-years');
+    selectLesson(customLessons[0]?.id || '');
     showToast('Đã xóa bài học.');
   };
 
@@ -1623,5 +1884,7 @@ Output strictly valid JSON only (no markdown fences).`;
 
   // --- Boot ---
   initThemeAndStatus();
-  selectLesson(getLessonById(currentLessonId).id);
+  const initialLesson = getLessonById(currentLessonId);
+  if (initialLesson) selectLesson(initialLesson.id);
+  else showEmptyState();
 })();

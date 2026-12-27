@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=2.1">
+  <link rel="stylesheet" href="styles.css?v=2.2">
 </head>
 <body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 h-[100dvh] overflow-hidden flex flex-col">
 
@@ -49,7 +49,7 @@
       <div class="min-w-0 hidden sm:block">
         <div class="flex items-center gap-1.5">
           <span class="font-extrabold text-sm tracking-tight text-slate-900 dark:text-white">Shadowing Hub</span>
-          <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">v2.1 AI</span>
+          <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">v2.2 AI</span>
         </div>
       </div>
       <span class="text-slate-300 dark:text-slate-700 hidden md:inline">/</span>
@@ -398,9 +398,12 @@
               <label class="block text-[10px] font-semibold text-slate-500 dark:text-slate-400 mb-0.5">Đến phút (tùy chọn)</label>
               <input id="m-end" placeholder="VD: 5:00" class="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-indigo-500">
             </div>
-            <div class="col-span-2 flex items-end">
-              <button type="button" id="ai-fetch-btn" onclick="autoFetchWithGemini()" class="w-full py-2 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all">
+            <div class="col-span-2 flex items-end gap-1.5">
+              <button type="button" id="ai-fetch-btn" onclick="autoFetchWithGemini()" class="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 disabled:opacity-60 text-white text-xs font-bold flex items-center justify-center gap-2 shadow-sm transition-all">
                 <span>✨ Lấy Transcript, Mindmap & Từ vựng</span>
+              </button>
+              <button type="button" id="ai-cancel-btn" onclick="cancelGeminiFetch()" class="hidden py-2 px-3 rounded-xl bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-xs font-bold flex-none hover:bg-rose-200">
+                ⏹ Hủy
               </button>
             </div>
           </div>
@@ -451,7 +454,7 @@
 
   <!-- YouTube IFrame API -->
   <script src="https://www.youtube.com/iframe_api"></script>
-  <script src="data.js?v=2.1"></script>
-  <script src="app.js?v=2.1"></script>
+  <script src="data.js?v=2.2"></script>
+  <script src="app.js?v=2.2"></script>
 </body>
 </html>

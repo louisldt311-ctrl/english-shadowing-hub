@@ -961,6 +961,21 @@ ${fullText.slice(0, 6000)}`;
     return JSON.parse(cleaned);
   }
 
+  let activeAbortController = null;
+  let userCancelledFetch = false;
+  let elapsedTimer = null;
+
+  window.cancelGeminiFetch = function () {
+    userCancelledFetch = true;
+    if (activeAbortController) {
+      activeAbortController.abort();
+      activeAbortController = null;
+    }
+    clearInterval(elapsedTimer);
+    document.getElementById('ai-cancel-btn').classList.add('hidden');
+    setAiStatus('⏹ Đã hủy yêu cầu.', 'info');
+  };
+
   window.autoFetchWithGemini = async function () {
     const urlInput = document.getElementById('m-url').value.trim();
     const videoId = extractYouTubeId(urlInput);
@@ -976,65 +991,142 @@ ${fullText.slice(0, 6000)}`;
     const selectedModel = getGeminiModel();
     const startStr = document.getElementById('m-start').value.trim();
     const endStr = document.getElementById('m-end').value.trim();
-    const rangeInstruction = (startStr || endStr)
-      ? `Focus ONLY on the segment from ${startStr || '0:00'} to ${endStr || 'the end'}. Keep timestamps relative to the ORIGINAL video start time.`
-      : `Transcribe the full spoken content cleanly (if the video is very long, focus on the first 10 minutes of key content so the JSON stays complete).`;
+    const startSec = startStr ? parseTimeStr(startStr) : null;
+    const endSec = endStr ? parseTimeStr(endStr) : null;
 
-    const prompt = `You are an English shadowing coach for Vietnamese learners. Watch and listen to this YouTube video carefully.
-${rangeInstruction}
+    if ((startStr && startSec === null) || (endStr && endSec === null)) {
+      return setAiStatus('⚠️ Định dạng thời gian chưa đúng (dùng VD: 0:00, 1:30, 12:00).', 'err');
+    }
+    if (startSec !== null && endSec !== null && endSec <= startSec) {
+      return setAiStatus('⚠️ "Đến phút" phải lớn hơn "Từ phút"!', 'err');
+    }
+
+    // Build real videoMetadata clipping so Gemini does NOT download/process the entire 1-hour video!
+    const videoPart = {
+      fileData: { mimeType: 'video/mp4', fileUri: `https://www.youtube.com/watch?v=${videoId}` }
+    };
+    const videoMetadata = {};
+    if (startSec !== null) videoMetadata.startOffset = `${Math.floor(startSec)}s`;
+    if (endSec !== null) videoMetadata.endOffset = `${Math.floor(endSec)}s`;
+    if (Object.keys(videoMetadata).length > 0) {
+      videoPart.videoMetadata = videoMetadata;
+    }
+
+    const rangeNote = (startSec !== null || endSec !== null)
+      ? `This request is clipped to the segment from ${startStr || '0:00'} to ${endStr || 'the end'}. Report each line "time" as integer seconds relative to the START OF THIS CLIP (starting near 0).`
+      : `Transcribe the spoken English content cleanly (keep up to the first 5-8 minutes if the video is very long so JSON completes quickly).`;
+
+    const prompt = `You are an English shadowing coach for Vietnamese learners. Listen carefully to this YouTube video clip.
+${rangeNote}
 
 Return ONLY valid JSON with this exact schema:
 {
-  "title": "Concise descriptive English title of the video/segment",
-  "category": "1-2 word topic tag (e.g., Macro Economics, Tech, Career, Psychology)",
+  "title": "Concise descriptive English title",
+  "category": "1-2 word topic tag (e.g., Macro Economics, Tech, Career)",
   "lines": [
-    { "time": 0, "text": "Exact spoken English sentence or natural short chunk." }
+    { "time": 0, "text": "Exact spoken English sentence (~8-20 words)." }
   ],
   "mindmap": [
     {
       "heading": "1. Main point title in Vietnamese",
       "bullets": [
-        "Short Vietnamese bullet with <strong>English keyword</strong> in bold HTML tag"
+        "Short Vietnamese bullet with <strong>English keyword</strong> in bold"
       ]
     }
   ],
-  "mindmapTakeaway": "One punchy summary quote from the video",
+  "mindmapTakeaway": "One punchy summary quote from the clip",
   "vocab": [
     {
       "term": "high-value English word or collocation",
-      "ipa": "/IPA pronunciation/",
+      "ipa": "/IPA/",
       "meaning": "Natural Vietnamese translation",
-      "context": "Short phrase from the video showing usage"
+      "context": "Short phrase from the clip"
     }
   ]
 }
-Requirements:
-- "time" in lines MUST be an integer number of seconds from the start of the video.
-- Break transcript into natural shadowing sentences (~8-20 words each).
-- Provide 3-4 mindmap cards and 8-12 useful vocab items with accurate IPA.
-- Output strictly valid JSON only.`;
+Output strictly valid JSON only (no markdown fences).`;
 
-    // Build fallback chain: chosen model first, then lighter flash-lite / flash models
+    // Cap fallback chain to 4 fast candidates so user never waits minutes
     const selOptions = [...document.getElementById('s-gemini-model').options].map(o => o.value);
-    const defaultFallbacks = ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash', 'gemini-3.6-flash', 'gemini-3.8-flash'];
-    let candidates = [...new Set([selectedModel, ...selOptions.filter(m => /flash/.test(m)), ...defaultFallbacks])];
+    const defaultFallbacks = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash'];
+    let candidates = [...new Set([selectedModel, ...selOptions.filter(m => /flash-lite/.test(m)), ...defaultFallbacks])];
+
+    const responseSchema = {
+      type: 'OBJECT',
+      required: ['title', 'category', 'lines', 'mindmap', 'mindmapTakeaway', 'vocab'],
+      properties: {
+        title: { type: 'STRING' },
+        category: { type: 'STRING' },
+        lines: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            required: ['time', 'text'],
+            properties: {
+              time: { type: 'INTEGER' },
+              text: { type: 'STRING' }
+            }
+          }
+        },
+        mindmap: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            required: ['heading', 'bullets'],
+            properties: {
+              heading: { type: 'STRING' },
+              bullets: { type: 'ARRAY', items: { type: 'STRING' } }
+            }
+          }
+        },
+        mindmapTakeaway: { type: 'STRING' },
+        vocab: {
+          type: 'ARRAY',
+          items: {
+            type: 'OBJECT',
+            required: ['term', 'ipa', 'meaning', 'context'],
+            properties: {
+              term: { type: 'STRING' },
+              ipa: { type: 'STRING' },
+              meaning: { type: 'STRING' },
+              context: { type: 'STRING' }
+            }
+          }
+        }
+      }
+    };
 
     const requestBody = JSON.stringify({
       contents: [{
-        parts: [
-          { fileData: { mimeType: 'video/mp4', fileUri: `https://www.youtube.com/watch?v=${videoId}` } },
-          { text: prompt }
-        ]
+        parts: [videoPart, { text: prompt }]
       }],
       generationConfig: {
         responseMimeType: 'application/json',
+        responseSchema,
         temperature: 0.2
       }
     });
 
     const btn = document.getElementById('ai-fetch-btn');
+    const cancelBtn = document.getElementById('ai-cancel-btn');
     btn.disabled = true;
-    setAiStatus(`⏳ Đang gửi link YouTube tới Gemini (${selectedModel})...`, 'info');
+    cancelBtn.classList.remove('hidden');
+    userCancelledFetch = false;
+
+    const startClock = Date.now();
+    let currentLabel = selectedModel;
+    clearInterval(elapsedTimer);
+    const updateClock = () => {
+      const secs = Math.floor((Date.now() - startClock) / 1000);
+      btn.innerHTML = `<span class="spinner"></span><span>${escapeHtml(currentLabel)} (${secs}s)</span>`;
+    };
+    updateClock();
+    elapsedTimer = setInterval(updateClock, 1000);
+
+    const clipBadge = Object.keys(videoMetadata).length
+      ? ` (đã cắt đoạn ${startStr || '0:00'}→${endStr || 'hết'} bằng videoMetadata)`
+      : '';
+    setAiStatus(`⏳ Đang gửi tới ${selectedModel}${clipBadge}...`, 'info');
 
     try {
       let data = null;
@@ -1042,29 +1134,45 @@ Requirements:
       let lastError = null;
       const tried = new Set();
       const attemptLog = [];
-
-      // Try initial list; if all fail on 503/404/429, pull live models from API key once
       let refreshedLive = false;
       let idx = 0;
 
-      while (idx < candidates.length && tried.size < 8) {
+      while (idx < candidates.length && tried.size < 4 && !userCancelledFetch) {
         const model = candidates[idx++];
         if (!model || tried.has(model)) continue;
         tried.add(model);
         usedModel = model;
+        currentLabel = model;
+        updateClock();
 
-        btn.innerHTML = `<span class="spinner"></span><span>Đang đọc video (${escapeHtml(model)})...</span>`;
         if (tried.size > 1) {
-          setAiStatus(`🔄 Model trước quá tải/lỗi — tự thử ${model} (lần ${tried.size})...`, 'info');
+          setAiStatus(`🔄 Thử model ${model} (${tried.size}/4)...`, 'info');
         }
 
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const res = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: requestBody
-        });
-        const json = await res.json().catch(() => ({}));
+        activeAbortController = new AbortController();
+        const timeoutId = setTimeout(() => {
+          if (activeAbortController) activeAbortController.abort();
+        }, 45000); // Hard 45s timeout per model so it NEVER hangs 5 minutes!
+
+        let res, json;
+        try {
+          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+          res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: requestBody,
+            signal: activeAbortController.signal
+          });
+          json = await res.json().catch(() => ({}));
+        } catch (fetchErr) {
+          clearTimeout(timeoutId);
+          if (userCancelledFetch) return;
+          const isTimeout = fetchErr.name === 'AbortError';
+          attemptLog.push(`${model}: ${isTimeout ? 'timeout 45s' : 'network error'}`);
+          lastError = new Error(isTimeout ? `Quá 45 giây chưa phản hồi` : fetchErr.message);
+          continue;
+        }
+        clearTimeout(timeoutId);
 
         if (res.ok) {
           data = json;
@@ -1075,7 +1183,6 @@ Requirements:
         attemptLog.push(`${model}: ${res.status}`);
         lastError = new Error(msg);
 
-        // Stop immediately only on invalid API key / auth errors
         if (res.status === 401 || res.status === 403 || /api key not valid|invalid api key/i.test(msg)) {
           throw lastError;
         }
@@ -1089,8 +1196,7 @@ Requirements:
 
         if (!retryable) throw lastError;
 
-        // Pull live models from the user's key once if default candidates hit errors
-        if (!refreshedLive && tried.size >= 2) {
+        if (!refreshedLive && tried.size >= 1) {
           refreshedLive = true;
           try {
             const mRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
@@ -1107,45 +1213,63 @@ Requirements:
             // ignore discovery failure
           }
         }
-
-        await new Promise(r => setTimeout(r, 800));
       }
 
+      if (userCancelledFetch) return;
       if (!data) {
         const logStr = attemptLog.length ? ` [Đã thử: ${attemptLog.join(', ')}]` : '';
-        throw new Error(`${lastError?.message || 'Tất cả model đều đang quá tải.'}${logStr} — Thử chọn đoạn ngắn hơn (Từ phút → Đến phút) hoặc thử lại sau 1–2 phút nhé!`);
+        throw new Error(`${lastError?.message || 'Không lấy được phản hồi.'}${logStr}`);
       }
 
       const rawText = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
-      if (!rawText) throw new Error('Gemini không trả về nội dung (video có thể là Private/Unlisted hoặc bị giới hạn khu vực).');
+      if (!rawText) throw new Error('Gemini không trả về nội dung (video có thể Private/Unlisted hoặc bị giới hạn khu vực).');
 
-      const parsed = extractJsonFromText(rawText);
-      const lines = (parsed.lines || []).map(l => ({
-        time: typeof l.time === 'number' ? Math.max(0, Math.floor(l.time)) : parseTimeStr(l.time),
-        text: String(l.text || '').trim()
-      })).filter(l => l.text);
+      let parsed = extractJsonFromText(rawText);
+      // Unwrap if model wrapped inside an array or nested object
+      if (Array.isArray(parsed)) parsed = parsed[0] || {};
+      if (parsed.data && typeof parsed.data === 'object') parsed = parsed.data;
 
-      // Populate modal fields
+      const rawLines = parsed.lines || parsed.transcript || parsed.segments || parsed.subtitles || [];
+      const offsetShift = startSec !== null ? Math.floor(startSec) : 0;
+      const lines = (Array.isArray(rawLines) ? rawLines : []).map(l => {
+        if (typeof l === 'string') return { time: null, text: l.trim() };
+        const tRaw = l.time ?? l.start ?? l.timestamp ?? 0;
+        const rawTime = typeof tRaw === 'number' ? Math.max(0, Math.floor(tRaw)) : (parseTimeStr(tRaw) ?? 0);
+        const adjusted = (offsetShift > 0 && rawTime < offsetShift) ? rawTime + offsetShift : rawTime;
+        return { time: adjusted, text: String(l.text || l.sentence || l.content || '').trim() };
+      }).filter(l => l.text);
+
+      const rawMindmap = parsed.mindmap || parsed.mind_map || parsed.outline || [];
+      const rawVocab = parsed.vocab || parsed.vocabulary || parsed.key_vocab || [];
+
+      if (lines.length === 0 && rawVocab.length === 0 && rawMindmap.length === 0) {
+        const snippet = rawText.replace(/\s+/g, ' ').slice(0, 180);
+        throw new Error(`Model (${usedModel}) trả về dữ liệu trống hoặc sai định dạng. Thử lại nhé! [Phản hồi: ${snippet}]`);
+      }
+
       if (parsed.title) document.getElementById('m-title').value = parsed.title;
       if (parsed.category) document.getElementById('m-category').value = parsed.category;
       document.getElementById('m-transcript').value = formatLinesToRaw(lines);
       updateParsePreview();
 
       pendingAiData = {
-        mindmap: Array.isArray(parsed.mindmap) ? parsed.mindmap : [],
-        mindmapTakeaway: parsed.mindmapTakeaway || '',
-        vocab: Array.isArray(parsed.vocab) ? parsed.vocab : [],
+        mindmap: Array.isArray(rawMindmap) ? rawMindmap : [],
+        mindmapTakeaway: parsed.mindmapTakeaway || parsed.takeaway || '',
+        vocab: Array.isArray(rawVocab) ? rawVocab : [],
         aiGenerated: true
       };
 
       document.getElementById('manual-details').open = true;
-      const noteModel = usedModel !== selectedModel ? ` (tự dùng ${usedModel} do model mặc định quá tải)` : '';
-      setAiStatus(`✅ Xong${noteModel}! Đã lấy ${lines.length} câu có timestamp, ${pendingAiData.mindmap.length} thẻ Mindmap & ${pendingAiData.vocab.length} từ vựng IPA! Bấm "Lưu & Bắt đầu học" nha.`, 'ok');
+      const elapsed = Math.floor((Date.now() - startClock) / 1000);
+      setAiStatus(`✅ Xong trong ${elapsed}s (${usedModel})! Đã lấy ${lines.length} câu, ${pendingAiData.mindmap.length} thẻ Mindmap & ${pendingAiData.vocab.length} từ vựng IPA!`, 'ok');
       showToast('🎉 Gemini đã bóc xong Transcript + Mindmap + Từ vựng!');
     } catch (err) {
-      setAiStatus(`❌ Lỗi: ${err.message}`, 'err');
+      if (!userCancelledFetch) setAiStatus(`❌ Lỗi: ${err.message}`, 'err');
     } finally {
+      clearInterval(elapsedTimer);
+      activeAbortController = null;
       btn.disabled = false;
+      cancelBtn.classList.add('hidden');
       btn.innerHTML = `<span>✨ Lấy Transcript, Mindmap & Từ vựng</span>`;
     }
   };

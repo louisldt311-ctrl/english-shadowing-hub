@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=3.3">
+  <link rel="stylesheet" href="styles.css?v=3.4">
 </head>
 <body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 h-[100dvh] overflow-hidden flex flex-col">
 
@@ -49,7 +49,7 @@
       <div class="min-w-0 hidden sm:block">
         <div class="flex items-center gap-1.5">
           <span class="font-extrabold text-sm tracking-tight text-slate-900 dark:text-white">Shadowing Hub</span>
-          <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">v3.3 AI</span>
+          <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">v3.4 AI</span>
         </div>
       </div>
       <span class="text-slate-300 dark:text-slate-700 hidden md:inline">/</span>
@@ -57,6 +57,13 @@
     </div>
 
     <div class="flex items-center gap-1.5 sm:gap-2 flex-none">
+      <button onclick="openUsageModal()" id="usage-bar-btn" title="Xem thống kê token Gemini đã dùng" class="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-semibold border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/80 text-slate-600 dark:text-slate-300 hover:border-indigo-400 transition-colors">
+        <span>🪙</span>
+        <span id="usage-bar-text" class="font-mono">0 tok</span>
+        <span class="w-10 h-1.5 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden hidden xl:inline-block">
+          <span id="usage-bar-fill" class="block h-full bg-emerald-500 transition-all" style="width:0%"></span>
+        </span>
+      </button>
       <button onclick="openCoachModal()" class="px-2.5 py-1.5 rounded-lg text-xs font-bold border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 text-rose-700 dark:text-rose-300 hover:bg-rose-100 transition-colors flex items-center gap-1">
         <span>🎤</span><span class="hidden md:inline">Luyện nói AI</span>
       </button>
@@ -666,9 +673,78 @@
     </div>
   </div>
 
+  <!-- Modal: Gemini Token & Quota Tracker -->
+  <div id="usage-modal" class="hidden fixed inset-0 z-50 bg-slate-950/60 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4" onclick="closeUsageModal()">
+    <div class="bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-700 shadow-2xl w-full max-w-xl max-h-[90dvh] flex flex-col overflow-hidden" onclick="event.stopPropagation()">
+      <div class="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between flex-none">
+        <div>
+          <h3 class="text-base font-bold text-slate-900 dark:text-white flex items-center gap-2">🪙 Thống kê Token & Quota Gemini</h3>
+          <p class="text-[11px] text-slate-500 dark:text-slate-400">Đo thật từ <code class="font-mono">usageMetadata</code> sau mỗi lần gọi API ngay trên trình duyệt này.</p>
+        </div>
+        <button onclick="closeUsageModal()" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">✕</button>
+      </div>
+      <div class="p-5 overflow-y-auto space-y-4 flex-1">
+        <!-- Daily Progress Bars -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="font-semibold text-slate-500 dark:text-slate-400">Token hôm nay</span>
+              <span id="u-tok-pct" class="font-mono font-bold text-indigo-600 dark:text-indigo-400">0%</span>
+            </div>
+            <p class="text-lg font-extrabold font-mono text-slate-900 dark:text-white" id="u-today-tok">0 / 250k</p>
+            <div class="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+              <div id="u-tok-fill" class="h-full bg-emerald-500 transition-all" style="width:0%"></div>
+            </div>
+            <p class="text-[10px] text-slate-400" id="u-today-io">In: 0 • Out: 0</p>
+          </div>
+          <div class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-2">
+            <div class="flex items-center justify-between text-[11px]">
+              <span class="font-semibold text-slate-500 dark:text-slate-400">Requests hôm nay</span>
+              <span id="u-req-pct" class="font-mono font-bold text-indigo-600 dark:text-indigo-400">0%</span>
+            </div>
+            <p class="text-lg font-extrabold font-mono text-slate-900 dark:text-white" id="u-today-req">0 / 20</p>
+            <div class="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
+              <div id="u-req-fill" class="h-full bg-indigo-500 transition-all" style="width:0%"></div>
+            </div>
+            <p class="text-[10px] text-slate-400" id="u-month-summary">Tháng này: 0 tok (0 req)</p>
+          </div>
+        </div>
+
+        <!-- Custom Daily Cap -->
+        <div class="p-3.5 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/30 border border-indigo-200 dark:border-indigo-900/60 space-y-2">
+          <p class="text-xs font-bold text-indigo-900 dark:text-indigo-200">Tự đặt giới hạn nhắc nhở mỗi ngày</p>
+          <div class="grid grid-cols-3 gap-2 items-end">
+            <div>
+              <label class="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">Token / ngày</label>
+              <input id="u-cap-tok" type="number" min="10000" step="50000" class="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none">
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-500 dark:text-slate-400 mb-0.5">Request / ngày</label>
+              <input id="u-cap-req" type="number" min="5" step="5" class="w-full px-2.5 py-1.5 text-xs font-mono rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none">
+            </div>
+            <button type="button" onclick="saveUsageCaps()" class="py-1.5 px-3 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold">Lưu mức</button>
+          </div>
+          <p class="text-[10px] text-slate-500 dark:text-slate-400">
+            ℹ️ Google chưa mở API đọc thẳng quota tổng tài khoản — để xem <strong>hạn mức chính thức & biểu đồ thực tế</strong> của key, mở:
+            <a href="https://aistudio.google.com/usage" target="_blank" rel="noopener" class="text-indigo-600 dark:text-indigo-400 font-bold underline">AI Studio Usage ↗</a>
+          </p>
+        </div>
+
+        <!-- Recent Calls Log -->
+        <div class="space-y-2">
+          <div class="flex items-center justify-between">
+            <p class="text-[11px] font-bold uppercase tracking-wide text-slate-400">Lịch sử 15 lần gọi AI gần nhất</p>
+            <button type="button" onclick="resetUsageStats()" class="text-[10px] font-semibold text-rose-500 hover:underline">Reset bộ đếm</button>
+          </div>
+          <div id="u-log-list" class="space-y-1.5 max-h-52 overflow-y-auto"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- YouTube IFrame API -->
   <script src="https://www.youtube.com/iframe_api"></script>
-  <script src="data.js?v=3.3"></script>
-  <script src="app.js?v=3.3"></script>
+  <script src="data.js?v=3.4"></script>
+  <script src="app.js?v=3.4"></script>
 </body>
 </html>

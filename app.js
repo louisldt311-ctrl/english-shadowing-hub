@@ -822,7 +822,7 @@ ${text.slice(0, 8000)}`;
           })
         });
         const j = await res.json().catch(() => ({}));
-        if (res.ok) { result = j; break; }
+        if (res.ok) { result = j; recordTokenUsage('Dịch & Phản biện', m, j?.usageMetadata); break; }
         lastErr = new Error(j?.error?.message || `HTTP ${res.status}`);
         if (res.status === 401 || res.status === 403) throw lastErr;
       }
@@ -1508,6 +1508,7 @@ Return ONLY valid JSON matching the schema:
 
         if (res.ok) {
           data = json;
+          recordTokenUsage('Bóc Video YouTube', model, json?.usageMetadata);
           break;
         }
 
@@ -1862,6 +1863,7 @@ Return ONLY valid JSON matching the schema:
       closeSettingsModal();
       closeVocabBankModal();
       closeCoachModal();
+      closeUsageModal();
       closeLightbox();
       tooltip.style.display = 'none';
       return;
@@ -2218,7 +2220,7 @@ Transcript: ${text.slice(0, 6000)}`;
             generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0.4 }
           })
         });
-        if (res.ok) { resData = await res.json(); break; }
+        if (res.ok) { resData = await res.json(); recordTokenUsage('Tạo 5 câu Debate', m, resData?.usageMetadata); break; }
       }
       if (!resData) throw new Error('Model đang quá tải.');
       const parsed = extractJsonFromText(resData.candidates[0].content.parts.map(p => p.text || '').join(''));
@@ -2651,7 +2653,7 @@ Explain feedback in natural Vietnamese while keeping English examples accurate.`
           });
           clearTimeout(tid);
           const j = await res.json().catch(() => ({}));
-          if (res.ok) { resData = j; break; }
+          if (res.ok) { resData = j; recordTokenUsage(isVideo ? 'Chấm Video+Body' : 'Chấm Audio', model, j?.usageMetadata); break; }
           lastErr = new Error(j?.error?.message || `HTTP ${res.status}`);
           if (res.status === 401 || res.status === 403) throw lastErr;
         } catch (fe) {
@@ -2846,8 +2848,134 @@ Explain feedback in natural Vietnamese while keeping English examples accurate.`
     renderCoachHistory();
   };
 
+  // --- Gemini Token & Quota Tracker (v3.4) ---
+  const USAGE_KEY = 'sh_token_usage_v1';
+  const USAGE_CAPS_KEY = 'sh_token_caps_v1';
+  let usageLog = loadJSON(USAGE_KEY, []);
+  let usageCaps = loadJSON(USAGE_CAPS_KEY, { tokensPerDay: 250000, reqsPerDay: 20 });
+
+  function fmtTok(n) {
+    if (n >= 1_000_000) return (n / 1_000_000).toFixed(2) + 'M';
+    if (n >= 1_000) return (n / 1_000).toFixed(1) + 'k';
+    return String(n || 0);
+  }
+
+  function todayIso() {
+    return new Date().toISOString().slice(0, 10);
+  }
+
+  function recordTokenUsage(action, model, meta) {
+    const promptTokens = Number(meta?.promptTokenCount || 0);
+    const outputTokens = Number(meta?.candidatesTokenCount || 0);
+    const totalTokens = Number(meta?.totalTokenCount || (promptTokens + outputTokens));
+    usageLog.unshift({
+      ts: new Date().toISOString(),
+      day: todayIso(),
+      month: todayIso().slice(0, 7),
+      action,
+      model,
+      promptTokens,
+      outputTokens,
+      totalTokens
+    });
+    usageLog = usageLog.slice(0, 200);
+    saveJSON(USAGE_KEY, usageLog);
+    updateUsageBar();
+  }
+
+  function getUsageStats() {
+    const day = todayIso();
+    const month = day.slice(0, 7);
+    const tRows = usageLog.filter(r => r.day === day);
+    const mRows = usageLog.filter(r => r.month === month);
+    const sum = (rows, key) => rows.reduce((a, r) => a + Number(r[key] || 0), 0);
+    return {
+      todayTok: sum(tRows, 'totalTokens'),
+      todayIn: sum(tRows, 'promptTokens'),
+      todayOut: sum(tRows, 'outputTokens'),
+      todayReq: tRows.length,
+      monthTok: sum(mRows, 'totalTokens'),
+      monthReq: mRows.length
+    };
+  }
+
+  function updateUsageBar() {
+    const s = getUsageStats();
+    const pct = Math.min(100, Math.round((s.todayTok / Math.max(1, usageCaps.tokensPerDay)) * 100));
+    const txt = document.getElementById('usage-bar-text');
+    const fill = document.getElementById('usage-bar-fill');
+    if (txt) txt.textContent = `${fmtTok(s.todayTok)} tok`;
+    if (fill) {
+      fill.style.width = `${pct}%`;
+      fill.className = pct >= 90 ? 'block h-full bg-rose-500 transition-all'
+        : pct >= 65 ? 'block h-full bg-amber-500 transition-all'
+        : 'block h-full bg-emerald-500 transition-all';
+    }
+  }
+
+  window.openUsageModal = function () {
+    renderUsageModal();
+    document.getElementById('usage-modal').classList.remove('hidden');
+  };
+
+  window.closeUsageModal = function () {
+    document.getElementById('usage-modal').classList.add('hidden');
+  };
+
+  function renderUsageModal() {
+    const s = getUsageStats();
+    const tokPct = Math.min(100, Math.round((s.todayTok / Math.max(1, usageCaps.tokensPerDay)) * 100));
+    const reqPct = Math.min(100, Math.round((s.todayReq / Math.max(1, usageCaps.reqsPerDay)) * 100));
+    document.getElementById('u-tok-pct').textContent = `${tokPct}%`;
+    document.getElementById('u-req-pct').textContent = `${reqPct}%`;
+    document.getElementById('u-today-tok').textContent = `${fmtTok(s.todayTok)} / ${fmtTok(usageCaps.tokensPerDay)}`;
+    document.getElementById('u-today-req').textContent = `${s.todayReq} / ${usageCaps.reqsPerDay}`;
+    document.getElementById('u-today-io').textContent = `In: ${fmtTok(s.todayIn)} • Out: ${fmtTok(s.todayOut)}`;
+    document.getElementById('u-month-summary').textContent = `Tháng này: ${fmtTok(s.monthTok)} tok (${s.monthReq} req)`;
+    document.getElementById('u-tok-fill').style.width = `${tokPct}%`;
+    document.getElementById('u-tok-fill').className = tokPct >= 90 ? 'h-full bg-rose-500 transition-all' : tokPct >= 65 ? 'h-full bg-amber-500 transition-all' : 'h-full bg-emerald-500 transition-all';
+    document.getElementById('u-req-fill').style.width = `${reqPct}%`;
+    document.getElementById('u-cap-tok').value = usageCaps.tokensPerDay;
+    document.getElementById('u-cap-req').value = usageCaps.reqsPerDay;
+
+    const list = document.getElementById('u-log-list');
+    if (!usageLog.length) {
+      list.innerHTML = `<p class="text-[11px] text-slate-400 italic py-3 text-center">Chưa ghi nhận lần gọi Gemini nào từ trình duyệt này.</p>`;
+      return;
+    }
+    list.innerHTML = usageLog.slice(0, 15).map(r => `
+      <div class="px-3 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+        <div class="min-w-0">
+          <p class="font-semibold text-slate-800 dark:text-slate-100 truncate">${escapeHtml(r.action)} <span class="text-[10px] font-mono text-slate-400">(${escapeHtml(r.model)})</span></p>
+          <p class="text-[10px] text-slate-400">${new Date(r.ts).toLocaleString('vi-VN')} • In ${fmtTok(r.promptTokens)} / Out ${fmtTok(r.outputTokens)}</p>
+        </div>
+        <span class="font-mono font-bold text-indigo-600 dark:text-indigo-400 flex-none">${fmtTok(r.totalTokens)}</span>
+      </div>
+    `).join('');
+  }
+
+  window.saveUsageCaps = function () {
+    const t = Math.max(10000, Number(document.getElementById('u-cap-tok').value || 250000));
+    const r = Math.max(5, Number(document.getElementById('u-cap-req').value || 20));
+    usageCaps = { tokensPerDay: t, reqsPerDay: r };
+    saveJSON(USAGE_CAPS_KEY, usageCaps);
+    updateUsageBar();
+    renderUsageModal();
+    showToast('✓ Đã lưu mức cảnh báo token/ngày!');
+  };
+
+  window.resetUsageStats = function () {
+    if (!confirm('Reset toàn bộ bộ đếm token trên trình duyệt này?')) return;
+    usageLog = [];
+    saveJSON(USAGE_KEY, usageLog);
+    updateUsageBar();
+    renderUsageModal();
+    showToast('Đã reset bộ đếm.');
+  };
+
   // --- Boot ---
   initThemeAndStatus();
+  updateUsageBar();
   const initialLesson = getLessonById(currentLessonId);
   if (initialLesson) selectLesson(initialLesson.id);
   else showEmptyState();

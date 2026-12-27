@@ -1861,6 +1861,7 @@ Return ONLY valid JSON matching the schema:
       closeModal();
       closeSettingsModal();
       closeVocabBankModal();
+      closeCoachModal();
       closeLightbox();
       tooltip.style.display = 'none';
       return;
@@ -1996,6 +1997,612 @@ Return ONLY valid JSON matching the schema:
     saveJSON(STORAGE_KEYS.userVocab, userVocab);
     renderVocabBank();
     if (currentLessonId === lessonKey) renderVocab(getLessonById(currentLessonId));
+  };
+
+  // --- Speaking & Body Language AI Coach (v3.2) ---
+  const COACH_HISTORY_KEY = 'sh_coach_history_v1';
+  let coachMode = 'video';
+  let coachStream = null;
+  let coachRecorder = null;
+  let coachChunks = [];
+  let coachBlob = null;
+  let coachObjectUrl = null;
+  let coachTimerInt = null;
+  let coachStartTs = 0;
+  let coachAbort = null;
+  let coachCancelled = false;
+  let coachHistory = loadJSON(COACH_HISTORY_KEY, []);
+
+  function setCoachStatus(msg, tone = 'info') {
+    const el = document.getElementById('coach-status');
+    el.classList.remove('hidden');
+    el.textContent = msg;
+    const map = {
+      info: 'text-[11px] font-medium px-3 py-2 rounded-lg bg-indigo-100/80 dark:bg-indigo-950/60 text-indigo-800 dark:text-indigo-200',
+      ok: 'text-[11px] font-semibold px-3 py-2 rounded-lg bg-emerald-100 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-300',
+      err: 'text-[11px] font-medium px-3 py-2 rounded-lg bg-rose-100 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300'
+    };
+    el.className = map[tone] || map.info;
+  }
+
+  function stopCoachTracks() {
+    if (coachStream) {
+      coachStream.getTracks().forEach(t => t.stop());
+      coachStream = null;
+    }
+    const lv = document.getElementById('coach-live-video');
+    lv.srcObject = null;
+    lv.classList.add('hidden');
+  }
+
+  function clearCoachMediaUrl() {
+    if (coachObjectUrl) {
+      URL.revokeObjectURL(coachObjectUrl);
+      coachObjectUrl = null;
+    }
+  }
+
+  function pickSupportedMime(isVideo) {
+    const candidates = isVideo
+      ? ['video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm', 'video/mp4']
+      : ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg'];
+    if (typeof MediaRecorder === 'undefined') return '';
+    return candidates.find(m => MediaRecorder.isTypeSupported(m)) || '';
+  }
+
+  function formatCoachTimer(ms) {
+    const s = Math.floor(ms / 1000);
+    return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
+  }
+
+  window.openCoachModal = function () {
+    const lesson = getLessonById(currentLessonId);
+    const topicEl = document.getElementById('coach-topic');
+    if (lesson && !topicEl.value.trim()) {
+      topicEl.value = lesson.title;
+    }
+    setCoachMode(coachMode);
+    renderCoachHistory();
+    document.getElementById('coach-modal').classList.remove('hidden');
+  };
+
+  window.closeCoachModal = function () {
+    if (coachRecorder && coachRecorder.state !== 'inactive') {
+      coachRecorder.stop();
+    }
+    clearInterval(coachTimerInt);
+    stopCoachTracks();
+    document.getElementById('coach-rec-badge').classList.add('hidden');
+    document.getElementById('coach-modal').classList.add('hidden');
+  };
+
+  window.setCoachMode = function (mode) {
+    if (coachRecorder && coachRecorder.state === 'recording') {
+      return showToast('Hãy dừng ghi hiện tại trước khi đổi chế độ!');
+    }
+    coachMode = mode;
+    const vBtn = document.getElementById('coach-mode-video');
+    const aBtn = document.getElementById('coach-mode-audio');
+    vBtn.className = mode === 'video'
+      ? 'py-2 rounded-lg text-xs font-bold transition-all bg-white dark:bg-slate-900 text-rose-600 dark:text-rose-400 shadow-sm'
+      : 'py-2 rounded-lg text-xs font-semibold transition-all text-slate-500 dark:text-slate-400';
+    aBtn.className = mode === 'audio'
+      ? 'py-2 rounded-lg text-xs font-bold transition-all bg-white dark:bg-slate-900 text-indigo-600 dark:text-indigo-400 shadow-sm'
+      : 'py-2 rounded-lg text-xs font-semibold transition-all text-slate-500 dark:text-slate-400';
+
+    document.getElementById('coach-ph-icon').textContent = mode === 'video' ? '🎥' : '🎙️';
+    document.getElementById('coach-ph-text').textContent = mode === 'video'
+      ? 'Bấm "Bắt đầu quay" hoặc tải lên file video có sẵn'
+      : 'Bấm "Bắt đầu ghi âm" hoặc tải lên file audio có sẵn';
+    document.getElementById('coach-rec-btn').textContent = mode === 'video'
+      ? '● Bắt đầu quay video'
+      : '● Bắt đầu ghi âm';
+  };
+
+  window.toggleCoachRecording = async function () {
+    const recBtn = document.getElementById('coach-rec-btn');
+    if (coachRecorder && coachRecorder.state === 'recording') {
+      coachRecorder.stop();
+      return;
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return setCoachStatus('⚠️ Trình duyệt không hỗ trợ ghi trực tiếp — hãy dùng nút "📤 Upload file" nhé!', 'err');
+    }
+
+    const isVideo = coachMode === 'video';
+    try {
+      stopCoachTracks();
+      clearCoachMediaUrl();
+      coachBlob = null;
+      document.getElementById('coach-playback-video').classList.add('hidden');
+      document.getElementById('coach-playback-audio').classList.add('hidden');
+      document.getElementById('coach-dl-btn').classList.add('hidden');
+      document.getElementById('coach-analyze-btn').disabled = true;
+
+      const constraints = isVideo
+        ? { audio: { echoCancellation: true, noiseSuppression: true }, video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 18, max: 24 }, facingMode: 'user' } }
+        : { audio: { echoCancellation: true, noiseSuppression: true }, video: false };
+
+      coachStream = await navigator.mediaDevices.getUserMedia(constraints);
+
+      if (isVideo) {
+        const lv = document.getElementById('coach-live-video');
+        lv.srcObject = coachStream;
+        lv.classList.remove('hidden');
+        document.getElementById('coach-placeholder').classList.add('hidden');
+      } else {
+        document.getElementById('coach-placeholder').classList.remove('hidden');
+        document.getElementById('coach-ph-icon').textContent = '🎙️';
+        document.getElementById('coach-ph-text').textContent = 'Đang ghi âm... nói rõ ràng vào mic nha!';
+      }
+
+      const mimeType = pickSupportedMime(isVideo);
+      const options = mimeType
+        ? (isVideo ? { mimeType, videoBitsPerSecond: 380000, audioBitsPerSecond: 48000 } : { mimeType, audioBitsPerSecond: 48000 })
+        : undefined;
+
+      coachChunks = [];
+      coachRecorder = new MediaRecorder(coachStream, options);
+      coachRecorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) coachChunks.push(ev.data);
+      };
+      coachRecorder.onstop = () => {
+        clearInterval(coachTimerInt);
+        document.getElementById('coach-rec-badge').classList.add('hidden');
+        stopCoachTracks();
+
+        const finalMime = (coachRecorder.mimeType || mimeType || (isVideo ? 'video/webm' : 'audio/webm')).split(';')[0];
+        coachBlob = new Blob(coachChunks, { type: finalMime });
+        loadCoachBlobPreview(coachBlob);
+
+        recBtn.textContent = isVideo ? '● Quay lại' : '● Ghi lại';
+        recBtn.className = 'flex-1 py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition-all';
+      };
+
+      coachRecorder.start(500);
+      coachStartTs = Date.now();
+      document.getElementById('coach-rec-badge').classList.remove('hidden');
+      document.getElementById('coach-timer').textContent = '00:00';
+      coachTimerInt = setInterval(() => {
+        document.getElementById('coach-timer').textContent = formatCoachTimer(Date.now() - coachStartTs);
+      }, 250);
+
+      recBtn.textContent = '⏹ Dừng & Xem lại';
+      recBtn.className = 'flex-1 py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition-all';
+      document.getElementById('coach-status').classList.add('hidden');
+    } catch (err) {
+      stopCoachTracks();
+      setCoachStatus(`❌ Không mở được camera/micro: ${err.message}. Hãy cấp quyền trong trình duyệt hoặc dùng "Upload file".`, 'err');
+    }
+  };
+
+  function loadCoachBlobPreview(blob) {
+    clearCoachMediaUrl();
+    coachObjectUrl = URL.createObjectURL(blob);
+    const isVid = (blob.type || '').startsWith('video/');
+    const pv = document.getElementById('coach-playback-video');
+    const pa = document.getElementById('coach-playback-audio');
+    const ph = document.getElementById('coach-placeholder');
+
+    if (isVid) {
+      pv.src = coachObjectUrl;
+      pv.classList.remove('hidden');
+      pa.classList.add('hidden');
+      ph.classList.add('hidden');
+    } else {
+      pa.src = coachObjectUrl;
+      pa.classList.remove('hidden');
+      pv.classList.add('hidden');
+      ph.classList.remove('hidden');
+      document.getElementById('coach-ph-icon').textContent = '🎧';
+      document.getElementById('coach-ph-text').textContent = 'Đã thu xong audio! Nghe lại bên dưới hoặc bấm Phân tích.';
+    }
+
+    const sizeMb = (blob.size / (1024 * 1024)).toFixed(2);
+    document.getElementById('coach-dl-btn').classList.remove('hidden');
+    document.getElementById('coach-analyze-btn').disabled = false;
+    if (blob.size > 18 * 1024 * 1024) {
+      setCoachStatus(`⚠️ File hơi nặng (${sizeMb} MB > 18 MB). Nên quay ngắn hơn (≤ 2 phút) hoặc dùng chế độ Ghi âm để tránh lỗi vượt giới hạn API!`, 'err');
+    } else {
+      setCoachStatus(`✓ Sẵn sàng phân tích (${sizeMb} MB • ${isVid ? 'Video + Body Language' : 'Audio Speaking'}).`, 'ok');
+    }
+  }
+
+  window.handleCoachFileUpload = function (e) {
+    const file = e.target.files[0];
+    if (!file) return;
+    stopCoachTracks();
+    const isVid = (file.type || '').startsWith('video/');
+    setCoachMode(isVid ? 'video' : 'audio');
+    coachBlob = file;
+    loadCoachBlobPreview(file);
+    e.target.value = '';
+  };
+
+  window.downloadCoachMedia = function () {
+    if (!coachBlob || !coachObjectUrl) return;
+    const ext = (coachBlob.type || '').includes('mp4') ? 'mp4' : ((coachBlob.type || '').includes('mpeg') ? 'mp3' : 'webm');
+    const a = document.createElement('a');
+    a.href = coachObjectUrl;
+    a.download = `speaking-practice-${new Date().toISOString().slice(0, 10)}.${ext}`;
+    a.click();
+  };
+
+  function blobToBase64(blob) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () => {
+        const res = String(reader.result || '');
+        const idx = res.indexOf(',');
+        resolve(idx >= 0 ? res.slice(idx + 1) : res);
+      };
+      reader.onerror = () => reject(new Error('Không đọc được dữ liệu file.'));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  window.cancelCoachAnalysis = function () {
+    coachCancelled = true;
+    if (coachAbort) coachAbort.abort();
+    document.getElementById('coach-cancel-btn').classList.add('hidden');
+    setCoachStatus('⏹ Đã hủy phân tích.', 'info');
+  };
+
+  window.analyzeCoachRecording = async function () {
+    if (!coachBlob) return showToast('Hãy quay video, ghi âm hoặc tải file trước!');
+    if (coachBlob.size > 19 * 1024 * 1024) {
+      return setCoachStatus('⚠️ File lớn hơn 19 MB — vượt giới hạn gửi trực tiếp của trình duyệt. Hãy cắt ngắn ≤ 2 phút hoặc chuyển sang Ghi âm!', 'err');
+    }
+    const apiKey = getGeminiKey();
+    if (!apiKey) {
+      openSettingsModal();
+      showToast('Hãy dán Gemini API Key trước nha!');
+      return;
+    }
+
+    const isVideo = (coachBlob.type || '').startsWith('video/');
+    const cleanMime = (coachBlob.type || (isVideo ? 'video/webm' : 'audio/webm')).split(';')[0];
+    const topic = document.getElementById('coach-topic').value.trim();
+
+    const btn = document.getElementById('coach-analyze-btn');
+    const cancelBtn = document.getElementById('coach-cancel-btn');
+    btn.disabled = true;
+    cancelBtn.classList.remove('hidden');
+    coachCancelled = false;
+    setCoachStatus('⏳ Đang mã hóa file và gửi tới Gemini...', 'info');
+
+    try {
+      const b64 = await blobToBase64(coachBlob);
+      const bodyPrompt = `You are a strict yet encouraging IELTS 9.0 Speaking Coach & Body Language Expert helping a Vietnamese learner.
+${topic ? `Practice topic/question: "${topic}"` : 'Analyze the speaker honestly based on what they say.'}
+${isVideo ? 'Analyze BOTH spoken English AND on-camera Body Language (eye contact with camera, posture, hand gestures, facial expression, confidence).' : 'Audio-only recording: analyze spoken English thoroughly. Set bodyLanguage.score to 0 and explain briefly that it is audio-only.'}
+
+Be super specific: quote actual mispronounced words, actual grammar mistakes, real filler words, and write a natural polished "improvedVersion" (Pro Version) that preserves the learner's original ideas.
+Explain feedback in natural Vietnamese while keeping English examples accurate.`;
+
+      const schema = {
+        type: 'OBJECT',
+        required: ['overallBand', 'summary', 'transcript', 'pronunciation', 'grammar', 'vocabulary', 'structure', 'bodyLanguage'],
+        properties: {
+          overallBand: { type: 'STRING' },
+          summary: { type: 'STRING' },
+          transcript: { type: 'STRING' },
+          pronunciation: {
+            type: 'OBJECT',
+            required: ['score', 'strengths', 'issues'],
+            properties: {
+              score: { type: 'STRING' },
+              strengths: { type: 'STRING' },
+              issues: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  required: ['word', 'heard', 'fix', 'tip'],
+                  properties: {
+                    word: { type: 'STRING' },
+                    heard: { type: 'STRING' },
+                    fix: { type: 'STRING' },
+                    tip: { type: 'STRING' }
+                  }
+                }
+              }
+            }
+          },
+          grammar: {
+            type: 'OBJECT',
+            required: ['score', 'strengths', 'corrections'],
+            properties: {
+              score: { type: 'STRING' },
+              strengths: { type: 'STRING' },
+              corrections: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  required: ['original', 'corrected', 'reason'],
+                  properties: {
+                    original: { type: 'STRING' },
+                    corrected: { type: 'STRING' },
+                    reason: { type: 'STRING' }
+                  }
+                }
+              }
+            }
+          },
+          vocabulary: {
+            type: 'OBJECT',
+            required: ['score', 'strengths', 'upgrades'],
+            properties: {
+              score: { type: 'STRING' },
+              strengths: { type: 'STRING' },
+              upgrades: {
+                type: 'ARRAY',
+                items: {
+                  type: 'OBJECT',
+                  required: ['original', 'better', 'meaning'],
+                  properties: {
+                    original: { type: 'STRING' },
+                    better: { type: 'STRING' },
+                    meaning: { type: 'STRING' }
+                  }
+                }
+              }
+            }
+          },
+          structure: {
+            type: 'OBJECT',
+            required: ['score', 'feedback', 'fillers', 'improvedVersion'],
+            properties: {
+              score: { type: 'STRING' },
+              feedback: { type: 'STRING' },
+              fillers: { type: 'STRING' },
+              improvedVersion: { type: 'STRING' }
+            }
+          },
+          bodyLanguage: {
+            type: 'OBJECT',
+            required: ['score', 'eyeContact', 'posture', 'gestures', 'expression', 'tips'],
+            properties: {
+              score: { type: 'STRING' },
+              eyeContact: { type: 'STRING' },
+              posture: { type: 'STRING' },
+              gestures: { type: 'STRING' },
+              expression: { type: 'STRING' },
+              tips: { type: 'ARRAY', items: { type: 'STRING' } }
+            }
+          }
+        }
+      };
+
+      const requestBody = JSON.stringify({
+        contents: [{
+          parts: [
+            { inlineData: { mimeType: cleanMime, data: b64 } },
+            { text: bodyPrompt }
+          ]
+        }],
+        generationConfig: {
+          responseMimeType: 'application/json',
+          responseSchema: schema,
+          temperature: 0.25
+        }
+      });
+
+      const candidates = [...new Set([getGeminiModel(), 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.5-flash', 'gemini-2.5-flash'])];
+      let resData = null;
+      let lastErr = null;
+      let usedModel = '';
+
+      for (let i = 0; i < Math.min(candidates.length, 4) && !coachCancelled; i++) {
+        const model = candidates[i];
+        usedModel = model;
+        btn.innerHTML = `<span class="spinner"></span><span>Đang chấm (${escapeHtml(model)})...</span>`;
+        if (i > 0) setCoachStatus(`🔄 Chuyển sang ${model}...`, 'info');
+
+        coachAbort = new AbortController();
+        const tid = setTimeout(() => coachAbort && coachAbort.abort(), 75000);
+        try {
+          const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: requestBody,
+            signal: coachAbort.signal
+          });
+          clearTimeout(tid);
+          const j = await res.json().catch(() => ({}));
+          if (res.ok) { resData = j; break; }
+          lastErr = new Error(j?.error?.message || `HTTP ${res.status}`);
+          if (res.status === 401 || res.status === 403) throw lastErr;
+        } catch (fe) {
+          clearTimeout(tid);
+          if (coachCancelled) return;
+          lastErr = new Error(fe.name === 'AbortError' ? 'Quá 75 giây chưa phản hồi' : fe.message);
+        }
+      }
+
+      if (coachCancelled) return;
+      if (!resData) throw lastErr || new Error('Không phân tích được bản ghi.');
+
+      const raw = resData?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+      const result = extractJsonFromText(raw);
+
+      renderCoachResults(result, isVideo);
+      coachHistory.unshift({
+        id: Date.now(),
+        date: new Date().toLocaleString('vi-VN'),
+        topic: topic || 'Free Practice',
+        isVideo,
+        result
+      });
+      coachHistory = coachHistory.slice(0, 15);
+      saveJSON(COACH_HISTORY_KEY, coachHistory);
+      renderCoachHistory();
+      setCoachStatus(`✅ Đã chấm xong (${usedModel})! Kết quả đã lưu vào lịch sử.`, 'ok');
+      showToast('🎉 Đã chấm xong Speaking & Body Language!');
+    } catch (err) {
+      if (!coachCancelled) setCoachStatus(`❌ Lỗi: ${err.message}`, 'err');
+    } finally {
+      coachAbort = null;
+      btn.disabled = false;
+      cancelBtn.classList.add('hidden');
+      btn.innerHTML = `<span>✨ Phân tích Speaking & Body Language</span>`;
+    }
+  };
+
+  function renderCoachResults(r, isVideo) {
+    const box = document.getElementById('coach-results');
+    const pron = r.pronunciation || {};
+    const gram = r.grammar || {};
+    const voc = r.vocabulary || {};
+    const str = r.structure || {};
+    const bl = r.bodyLanguage || {};
+
+    box.className = 'space-y-3.5 text-left';
+    box.innerHTML = `
+      <!-- Summary Score Header -->
+      <div class="bg-gradient-to-br from-indigo-600 to-violet-700 text-white rounded-2xl p-4 sm:p-5 space-y-2 shadow-sm">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[10px] font-bold uppercase tracking-wider bg-white/20 px-2.5 py-0.5 rounded-full">IELTS Estimate</span>
+          <span class="text-xl sm:text-2xl font-extrabold">${escapeHtml(r.overallBand || '—')}</span>
+        </div>
+        <p class="text-xs sm:text-sm leading-relaxed text-indigo-50">${escapeHtml(r.summary || '')}</p>
+      </div>
+
+      <!-- Pillar Scores Grid -->
+      <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
+        ${[
+          ['🎙️ Phát âm', pron.score],
+          ['📝 Ngữ pháp', gram.score],
+          ['💎 Từ vựng', voc.score],
+          ['🧠 Cấu trúc', str.score],
+          ['🎥 Body Lang.', isVideo ? bl.score : '—']
+        ].map(([label, score]) => `
+          <div class="bg-white dark:bg-slate-800/80 rounded-xl border border-slate-200 dark:border-slate-700 p-2.5">
+            <p class="text-[10px] font-semibold text-slate-500 dark:text-slate-400">${label}</p>
+            <p class="text-sm font-extrabold text-indigo-700 dark:text-indigo-300 mt-0.5">${escapeHtml(score || '—')}</p>
+          </div>
+        `).join('')}
+      </div>
+
+      <!-- Transcript -->
+      ${r.transcript ? `
+        <div class="bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 space-y-1">
+          <p class="text-[11px] font-bold text-slate-500 dark:text-slate-400 uppercase tracking-wide">Lời bạn đã nói (Transcript)</p>
+          <p class="text-xs sm:text-sm italic text-slate-700 dark:text-slate-200 leading-relaxed">"${escapeHtml(r.transcript)}"</p>
+        </div>
+      ` : ''}
+
+      <!-- Body Language Card (Video mode) -->
+      ${isVideo ? `
+        <div class="bg-rose-50/70 dark:bg-rose-950/25 rounded-2xl border border-rose-200 dark:border-rose-900/60 p-4 space-y-2.5">
+          <h4 class="font-bold text-rose-800 dark:text-rose-300 text-sm">🎥 5. Body Language & Phong thái (${escapeHtml(bl.score || '—')})</h4>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+            <div class="bg-white dark:bg-slate-900/70 p-2.5 rounded-lg border border-rose-100 dark:border-rose-900/40"><strong>👁️ Eye Contact:</strong> ${escapeHtml(bl.eyeContact || '—')}</div>
+            <div class="bg-white dark:bg-slate-900/70 p-2.5 rounded-lg border border-rose-100 dark:border-rose-900/40"><strong>🧍 Posture:</strong> ${escapeHtml(bl.posture || '—')}</div>
+            <div class="bg-white dark:bg-slate-900/70 p-2.5 rounded-lg border border-rose-100 dark:border-rose-900/40"><strong>🙌 Cử chỉ tay:</strong> ${escapeHtml(bl.gestures || '—')}</div>
+            <div class="bg-white dark:bg-slate-900/70 p-2.5 rounded-lg border border-rose-100 dark:border-rose-900/40"><strong>😊 Biểu cảm:</strong> ${escapeHtml(bl.expression || '—')}</div>
+          </div>
+          ${(bl.tips || []).length ? `<ul class="list-disc pl-5 text-xs text-rose-900 dark:text-rose-200 space-y-1">${bl.tips.map(t => `<li>${escapeHtml(t)}</li>`).join('')}</ul>` : ''}
+        </div>
+      ` : ''}
+
+      <!-- 1. Pronunciation -->
+      <div class="bg-white dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-2">
+        <h4 class="font-bold text-slate-900 dark:text-white text-sm">🎙️ 1. Phát âm (${escapeHtml(pron.score || '—')})</h4>
+        <p class="text-xs text-emerald-700 dark:text-emerald-400"><strong>Điểm tốt:</strong> ${escapeHtml(pron.strengths || '—')}</p>
+        ${(pron.issues || []).length ? `
+          <div class="space-y-1.5">
+            ${pron.issues.map(it => `
+              <div class="text-xs p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 flex items-start justify-between gap-2">
+                <div>
+                  <span class="font-bold text-rose-600 dark:text-rose-400">${escapeHtml(it.word)}</span>
+                  <span class="text-slate-400"> (bạn đọc: "${escapeHtml(it.heard)}")</span> →
+                  <span class="font-mono font-semibold text-indigo-600 dark:text-indigo-300">${escapeHtml(it.fix)}</span>
+                  <p class="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">${escapeHtml(it.tip)}</p>
+                </div>
+                <button data-word="${escapeHtml(it.word)}" onclick="speakWord(this.dataset.word)" class="flex-none text-sm hover:scale-110 transition-transform" title="Nghe phát âm chuẩn">🔊</button>
+              </div>
+            `).join('')}
+          </div>
+        ` : `<p class="text-xs text-slate-400 italic">Không phát hiện lỗi phát âm nghiêm trọng.</p>`}
+      </div>
+
+      <!-- 2. Grammar -->
+      <div class="bg-white dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-2">
+        <h4 class="font-bold text-slate-900 dark:text-white text-sm">📝 2. Ngữ pháp (${escapeHtml(gram.score || '—')})</h4>
+        <p class="text-xs text-emerald-700 dark:text-emerald-400"><strong>Điểm tốt:</strong> ${escapeHtml(gram.strengths || '—')}</p>
+        ${(gram.corrections || []).length ? gram.corrections.map(c => `
+          <div class="text-xs p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 space-y-0.5">
+            <p><span class="line-through text-rose-500">${escapeHtml(c.original)}</span> → <strong class="text-emerald-600 dark:text-emerald-400">${escapeHtml(c.corrected)}</strong></p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(c.reason)}</p>
+          </div>
+        `).join('') : `<p class="text-xs text-slate-400 italic">Ngữ pháp sạch, tự nhiên!</p>`}
+      </div>
+
+      <!-- 3. Vocabulary -->
+      <div class="bg-white dark:bg-slate-800/40 rounded-2xl border border-slate-200 dark:border-slate-700 p-4 space-y-2">
+        <h4 class="font-bold text-slate-900 dark:text-white text-sm">💎 3. Từ vựng (${escapeHtml(voc.score || '—')})</h4>
+        <p class="text-xs text-emerald-700 dark:text-emerald-400"><strong>Điểm tốt:</strong> ${escapeHtml(voc.strengths || '—')}</p>
+        ${(voc.upgrades || []).length ? voc.upgrades.map(u => `
+          <div class="text-xs p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-700 flex items-start justify-between gap-2">
+            <div>
+              <span class="text-slate-500">${escapeHtml(u.original)}</span> → <strong class="text-indigo-700 dark:text-indigo-300">${escapeHtml(u.better)}</strong>
+              <p class="text-[11px] text-slate-500 dark:text-slate-400">${escapeHtml(u.meaning)}</p>
+            </div>
+            <button data-word="${escapeHtml(u.better)}" onclick="speakWord(this.dataset.word)" class="flex-none text-sm hover:scale-110 transition-transform" title="Nghe cụm từ">🔊</button>
+          </div>
+        `).join('') : ''}
+      </div>
+
+      <!-- 4. Structure & Pro Version -->
+      <div class="bg-white dark:bg-slate-800/40 rounded-2xl border border-indigo-200 dark:border-indigo-900/60 p-4 space-y-2.5">
+        <h4 class="font-bold text-indigo-900 dark:text-indigo-300 text-sm">🧠 4. Cấu trúc & Bản Pro Version (${escapeHtml(str.score || '—')})</h4>
+        <p class="text-xs text-slate-600 dark:text-slate-300">${escapeHtml(str.feedback || '')}</p>
+        ${str.fillers ? `<p class="text-[11px] text-amber-600 dark:text-amber-400"><strong>Từ thừa (fillers):</strong> ${escapeHtml(str.fillers)}</p>` : ''}
+        ${str.improvedVersion ? `
+          <div class="p-3 rounded-xl bg-indigo-50/80 dark:bg-indigo-950/40 border border-indigo-200 dark:border-indigo-800 space-y-2">
+            <div class="flex items-center justify-between gap-2">
+              <span class="text-[10px] font-bold uppercase tracking-wide text-indigo-700 dark:text-indigo-300">✨ Pro Version để bạn nhại lại</span>
+              <div class="flex items-center gap-1.5">
+                <button data-word="${escapeHtml(str.improvedVersion)}" onclick="speakWord(this.dataset.word)" class="text-[11px] font-semibold px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700">🔊 Nghe mẫu</button>
+                <button data-word="${escapeHtml(str.improvedVersion)}" onclick="copyText(this.dataset.word)" class="text-[11px] font-semibold px-2 py-0.5 rounded bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-700">📋 Copy</button>
+              </div>
+            </div>
+            <p class="text-xs sm:text-sm leading-relaxed text-slate-800 dark:text-slate-100">${escapeHtml(str.improvedVersion)}</p>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+
+  function renderCoachHistory() {
+    const list = document.getElementById('coach-history-list');
+    if (!coachHistory.length) {
+      list.innerHTML = `<p class="text-[11px] text-slate-400 italic">Chưa có bài chấm nào.</p>`;
+      return;
+    }
+    list.innerHTML = coachHistory.map((h, i) => `
+      <button type="button" onclick="loadCoachHistoryItem(${i})" class="w-full text-left px-2.5 py-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 hover:bg-indigo-50 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2 text-xs">
+        <div class="min-w-0">
+          <p class="font-semibold text-slate-800 dark:text-slate-200 truncate">${h.isVideo ? '🎥' : '🎙️'} ${escapeHtml(h.topic)}</p>
+          <p class="text-[10px] text-slate-400">${escapeHtml(h.date)}</p>
+        </div>
+        <span class="font-extrabold text-indigo-600 dark:text-indigo-400 flex-none">${escapeHtml(h.result?.overallBand || '—')}</span>
+      </button>
+    `).join('');
+  }
+
+  window.loadCoachHistoryItem = function (idx) {
+    const h = coachHistory[idx];
+    if (!h) return;
+    renderCoachResults(h.result, h.isVideo);
+  };
+
+  window.clearCoachHistory = function () {
+    if (!coachHistory.length) return;
+    coachHistory = [];
+    saveJSON(COACH_HISTORY_KEY, coachHistory);
+    renderCoachHistory();
   };
 
   // --- Boot ---

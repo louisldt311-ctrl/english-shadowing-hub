@@ -2973,8 +2973,36 @@ Explain feedback in natural Vietnamese while keeping English examples accurate.`
     showToast('Đã reset bộ đếm.');
   };
 
+  // --- Little Prince Starfield Atmosphere ---
+  function spawnPrinceAtmosphere() {
+    if (!document.querySelector('.starfield')) {
+      const field = document.createElement('div');
+      field.className = 'starfield';
+      const count = window.innerWidth < 640 ? 32 : 60;
+      for (let i = 0; i < count; i++) {
+        const s = document.createElement('span');
+        s.className = 'star';
+        const size = (i % 8 === 0) ? 2.8 : (i % 3 === 0 ? 1.9 : 1.3);
+        s.style.width = size + 'px';
+        s.style.height = size + 'px';
+        s.style.left = (Math.random() * 100).toFixed(2) + '%';
+        s.style.top = (Math.random() * 100).toFixed(2) + '%';
+        s.style.setProperty('--dur', (3 + Math.random() * 4.2).toFixed(2) + 's');
+        s.style.setProperty('--delay', (Math.random() * 4).toFixed(2) + 's');
+        field.appendChild(s);
+      }
+      document.body.prepend(field);
+    }
+    if (!document.querySelector('.paper-grain')) {
+      const grain = document.createElement('div');
+      grain.className = 'paper-grain';
+      document.body.prepend(grain);
+    }
+  }
+
   // --- Boot ---
   initThemeAndStatus();
+  spawnPrinceAtmosphere();
   updateUsageBar();
   const initialLesson = getLessonById(currentLessonId);
   if (initialLesson) selectLesson(initialLesson.id);

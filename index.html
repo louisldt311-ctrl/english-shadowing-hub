@@ -3,23 +3,23 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="theme-color" content="#4f46e5">
-  <title>Shadowing Hub v3 — YouTube Shadowing, Dịch & Phản biện AI</title>
+  <meta name="theme-color" content="#0d1536">
+  <title>english/ — Asteroid B-612 Shadowing Hub (Little Prince Edition)</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <script>
     tailwind.config = {
       darkMode: 'class',
       theme: {
         extend: {
-          fontFamily: { sans: ['Inter', 'sans-serif'] }
+          fontFamily: { sans: ['Quicksand', 'Inter', 'sans-serif'] }
         }
       }
     };
   </script>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=3.4">
+  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;1,9..144,500&family=Quicksand:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="styles.css?v=3.5">
 </head>
 <body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 h-[100dvh] overflow-hidden flex flex-col">
 
@@ -45,13 +45,15 @@
       <button onclick="toggleSidebar()" class="lg:hidden p-2 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300" aria-label="Menu">
         <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M4 6h16M4 12h16M4 18h16"/></svg>
       </button>
-      <div class="w-8 h-8 rounded-xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white flex items-center justify-center shadow-sm shadow-indigo-500/25 flex-none text-base">🎧</div>
-      <div class="min-w-0 hidden sm:block">
-        <div class="flex items-center gap-1.5">
-          <span class="font-extrabold text-sm tracking-tight text-slate-900 dark:text-white">Shadowing Hub</span>
-          <span class="text-[10px] font-bold px-1.5 py-0.5 rounded bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">v3.4 AI</span>
+      <a href="https://louisldt311-ctrl.github.io/learning-hub/" title="Về Asteroid B-612 Learning Hub" class="flex items-center gap-2 group flex-none">
+        <img src="assets/hermit-prince.jpg" alt="Little Prince Hermit" class="w-8 h-8 rounded-full object-cover ring-2 ring-amber-300/70 shadow-sm">
+        <div class="min-w-0 hidden sm:block">
+          <div class="flex items-center gap-1.5">
+            <span class="font-display italic font-semibold text-sm tracking-tight text-amber-700 dark:text-amber-200 group-hover:underline">← B-612 · english/</span>
+            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-400/20 text-amber-800 dark:text-amber-200 border border-amber-300/40">v3.5 Prince</span>
+          </div>
         </div>
-      </div>
+      </a>
       <span class="text-slate-300 dark:text-slate-700 hidden md:inline">/</span>
       <span id="topbar-lesson-title" class="text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 truncate"></span>
     </div>
@@ -128,41 +130,44 @@
     <!-- Main Split-Screen Workspace -->
     <main class="flex-1 min-w-0 flex flex-col overflow-hidden">
 
-      <!-- Clean Empty State (when no lessons saved yet) -->
+      <!-- Clean Little Prince Empty State -->
       <div id="empty-state" class="hidden flex-1 overflow-y-auto flex items-center justify-center p-6">
-        <div class="max-w-xl w-full bg-white dark:bg-slate-900 rounded-3xl border border-slate-200 dark:border-slate-800 shadow-lg p-7 sm:p-10 text-center space-y-6">
-          <div class="w-16 h-16 mx-auto rounded-2xl bg-gradient-to-br from-indigo-600 to-violet-600 text-white text-3xl flex items-center justify-center shadow-lg shadow-indigo-500/25">🎧</div>
-          <div class="space-y-2">
-            <h2 class="text-2xl sm:text-3xl font-extrabold tracking-tight text-slate-900 dark:text-white">Học tiếng Anh từ mọi video YouTube</h2>
-            <p class="text-sm text-slate-500 dark:text-slate-400 leading-relaxed">
-              Dán 1 link YouTube bất kỳ → Gemini tự bóc <strong>Transcript song ngữ</strong>, <strong>Mindmap</strong>, <strong>Từ vựng IPA</strong> và <strong>Phân tích & Phản biện tiếng Việt</strong>.
+        <div class="max-w-xl w-full bg-white/85 dark:bg-slate-900/80 backdrop-blur rounded-3xl border border-amber-300/35 shadow-2xl p-7 sm:p-10 text-center space-y-5">
+          <div class="relative w-32 h-32 mx-auto float-mascot">
+            <img src="assets/hermit-prince.jpg" alt="Little Prince Hermit" class="w-full h-full object-cover rounded-full ring-2 ring-amber-300/60 shadow-xl">
+          </div>
+          <div class="space-y-1.5">
+            <p class="font-script text-2xl text-amber-600 dark:text-amber-300">“Every star hides a voice waiting to be heard.”</p>
+            <h2 class="font-display text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-amber-50">Hành tinh Tiếng Anh · B-612</h2>
+            <p class="text-xs sm:text-sm text-slate-600 dark:text-amber-50/75 leading-relaxed">
+              Dán 1 link YouTube bất kỳ → Gemini tự bóc <strong>Transcript song ngữ</strong>, <strong>Mindmap</strong>, <strong>Từ vựng IPA</strong> và <strong>Dịch & Phản biện</strong>.
             </p>
           </div>
           <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-left text-xs">
-            <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
-              <p class="font-bold text-indigo-600 dark:text-indigo-400">1. Cài Gemini Key</p>
-              <p class="text-slate-500 dark:text-slate-400">Lưu riêng trên máy bà (localStorage), miễn phí tại AI Studio.</p>
+            <div class="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-slate-800/60 border border-amber-300/30 space-y-1">
+              <p class="font-bold text-amber-700 dark:text-amber-300">1. Cài Gemini Key</p>
+              <p class="text-slate-600 dark:text-slate-300">Lưu riêng trên máy bà (localStorage), miễn phí tại AI Studio.</p>
             </div>
-            <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
-              <p class="font-bold text-indigo-600 dark:text-indigo-400">2. Dán link YouTube</p>
-              <p class="text-slate-500 dark:text-slate-400">Chọn đoạn phút muốn học (VD: 0:00 → 3:00) cho nhanh.</p>
+            <div class="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-slate-800/60 border border-amber-300/30 space-y-1">
+              <p class="font-bold text-amber-700 dark:text-amber-300">2. Dán link YouTube</p>
+              <p class="text-slate-600 dark:text-slate-300">Chọn đoạn phút muốn học (VD: 0:00 → 2:00) cho nhanh.</p>
             </div>
-            <div class="p-3.5 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 space-y-1">
-              <p class="font-bold text-indigo-600 dark:text-indigo-400">3. Shadow + Phản biện</p>
-              <p class="text-slate-500 dark:text-slate-400">Tự dừng cuối câu, dịch song ngữ, lật giả định ngầm & debate.</p>
+            <div class="p-3.5 rounded-2xl bg-amber-50/70 dark:bg-slate-800/60 border border-amber-300/30 space-y-1">
+              <p class="font-bold text-amber-700 dark:text-amber-300">3. Shadow + Phản biện</p>
+              <p class="text-slate-600 dark:text-slate-300">Tự dừng cuối câu, dịch song ngữ, lật giả định ngầm & debate.</p>
             </div>
           </div>
-          <div class="flex flex-wrap items-center justify-center gap-3 pt-1">
-            <button onclick="openAddModal()" class="px-6 py-3 rounded-xl bg-gradient-to-r from-indigo-600 to-violet-600 hover:from-indigo-700 hover:to-violet-700 text-white text-sm font-bold shadow-md shadow-indigo-500/25 transition-all">
+          <div class="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+            <button onclick="openAddModal()" class="btn-scarf px-6 py-3 rounded-full text-sm transition-all">
               ✨ Thêm Video YouTube đầu tiên
             </button>
-            <button onclick="openCoachModal()" class="px-5 py-3 rounded-xl border border-rose-200 dark:border-rose-900 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-sm font-bold text-rose-700 dark:text-rose-300">
-              🎤 Ghi âm / Quay video chấm điểm
+            <button onclick="openCoachModal()" class="px-5 py-3 rounded-full border border-rose-300/50 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 text-sm font-bold text-rose-700 dark:text-rose-300">
+              🎤 Ghi âm / Quay video
             </button>
-            <button onclick="openVocabBankModal()" class="px-5 py-3 rounded-xl border border-emerald-200 dark:border-emerald-900 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 text-sm font-bold text-emerald-700 dark:text-emerald-300">
-              📚 Mở Sổ từ vựng
+            <button onclick="openVocabBankModal()" class="px-5 py-3 rounded-full border border-emerald-300/50 bg-emerald-50 dark:bg-emerald-950/40 hover:bg-emerald-100 text-sm font-bold text-emerald-700 dark:text-emerald-300">
+              📚 Sổ từ vựng
             </button>
-            <button onclick="openSettingsModal()" class="px-5 py-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-sm font-semibold text-slate-700 dark:text-slate-200">
+            <button onclick="openSettingsModal()" class="px-5 py-3 rounded-full border border-amber-300/40 bg-white dark:bg-slate-800 hover:bg-amber-50 dark:hover:bg-slate-700 text-sm font-semibold text-slate-700 dark:text-amber-100">
               ⚙️ Cài Gemini Key
             </button>
           </div>
@@ -744,7 +749,7 @@
 
   <!-- YouTube IFrame API -->
   <script src="https://www.youtube.com/iframe_api"></script>
-  <script src="data.js?v=3.4"></script>
-  <script src="app.js?v=3.4"></script>
+  <script src="data.js?v=3.5"></script>
+  <script src="app.js?v=3.5"></script>
 </body>
 </html>

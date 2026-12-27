@@ -741,14 +741,108 @@ ${fullText.slice(0, 6000)}`;
     `).join('');
   }
 
-  window.speakWord = function (word) {
+  const dictAudioCache = new Map();
+  let activeDictAudio = null;
+
+  // Pick the highest-quality Natural/Neural voice available in the user's browser
+  function pickBestVoice(accent) {
+    if (!synth) return null;
+    const voices = synth.getVoices() || [];
+    if (!voices.length) return null;
+    const targetPrefix = (accent || 'en-GB').toLowerCase();
+    const enVoices = voices.filter(v => (v.lang || '').toLowerCase().startsWith('en'));
+    if (!enVoices.length) return null;
+
+    const score = (v) => {
+      const name = (v.name || '').toLowerCase();
+      const lang = (v.lang || '').toLowerCase();
+      let s = 0;
+      if (lang === targetPrefix) s += 50;
+      else if (lang.startsWith(targetPrefix.slice(0, 5))) s += 40;
+      else if (targetPrefix === 'en-gb' && lang.includes('gb')) s += 40;
+      else if (targetPrefix === 'en-us' && lang.includes('us')) s += 40;
+      if (/natural|neural|online/.test(name)) s += 100;
+      if (/google uk english male|google uk english female|google us english/.test(name)) s += 75;
+      if (/ryan|sonia|libby|aria|ava|andrew|brian|emma|guy|jenny|daniel|serena|samantha|oliver|arthur/.test(name)) s += 35;
+      if (/david|zira|mark/.test(name) && !/natural|neural/.test(name)) s -= 40;
+      if (v.default) s += 5;
+      return s;
+    };
+
+    return enVoices.sort((a, b) => score(b) - score(a))[0];
+  }
+
+  function speakWithBrowserTTS(word) {
     if (!synth) return;
     if (synth.speaking) synth.cancel();
     const u = new SpeechSynthesisUtterance(word);
-    u.lang = currentAccent;
-    u.rate = 0.88;
+    const best = pickBestVoice(currentAccent);
+    if (best) {
+      u.voice = best;
+      u.lang = best.lang;
+    } else {
+      u.lang = currentAccent;
+    }
+    u.rate = 0.9;
     synth.speak(u);
+  }
+
+  async function fetchHumanWordAudio(word) {
+    const clean = word.trim().toLowerCase().replace(/^[^a-z]+|[^a-z'-]+$/g, '');
+    // Only single English words exist in Dictionary API
+    if (!clean || /\s/.test(clean)) return null;
+    const cacheKey = `${currentAccent}:${clean}`;
+    if (dictAudioCache.has(cacheKey)) return dictAudioCache.get(cacheKey);
+
+    try {
+      const res = await fetch(`https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(clean)}`);
+      if (!res.ok) {
+        dictAudioCache.set(cacheKey, null);
+        return null;
+      }
+      const data = await res.json();
+      const phonetics = (data || []).flatMap(e => e.phonetics || []).filter(p => p && p.audio);
+      if (!phonetics.length) {
+        dictAudioCache.set(cacheKey, null);
+        return null;
+      }
+      const preferUk = currentAccent === 'en-GB';
+      const preferred = phonetics.find(p => preferUk ? /(-uk|_gb_|uk\.mp3)/i.test(p.audio) : /(-us|_us_|us\.mp3)/i.test(p.audio));
+      let url = (preferred || phonetics[0]).audio;
+      if (url.startsWith('//')) url = 'https:' + url;
+      dictAudioCache.set(cacheKey, url);
+      return url;
+    } catch {
+      return null;
+    }
+  }
+
+  window.speakWord = async function (word) {
+    if (activeDictAudio) {
+      activeDictAudio.pause();
+      activeDictAudio = null;
+    }
+    if (synth && synth.speaking) synth.cancel();
+
+    // 1. Prefer real human-recorded pronunciation MP3 for single words
+    const humanUrl = await fetchHumanWordAudio(word);
+    if (humanUrl) {
+      try {
+        const audio = new Audio(humanUrl);
+        activeDictAudio = audio;
+        await audio.play();
+        return;
+      } catch {
+        // Fallback to neural browser TTS
+      }
+    }
+    // 2. Fallback to best Neural / Natural / Google browser voice
+    speakWithBrowserTTS(word);
   };
+
+  if (synth && typeof synth.addEventListener === 'function') {
+    synth.addEventListener('voiceschanged', () => pickBestVoice(currentAccent));
+  }
 
   window.toggleAddVocabForm = function () {
     document.getElementById('add-vocab-form').classList.toggle('hidden');

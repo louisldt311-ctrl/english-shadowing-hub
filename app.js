@@ -2055,12 +2055,198 @@ Return ONLY valid JSON matching the schema:
     return `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
   }
 
+  // --- 5-Question Topic Packs for Speaking Coach ---
+  const COACH_QUESTION_PACKS = [
+    {
+      id: 'vn-boom',
+      label: '🇻🇳 Vietnam Boom (5)',
+      questions: [
+        { en: 'Why is Vietnam called the prime beneficiary of the China Plus One strategy?', vi: 'Tại sao VN là bên hưởng lợi số 1 từ China Plus One?' },
+        { en: 'Foreigners see Vietnam as booming, but growth is concentrated in manufacturing. Is the average consumer actually benefiting?', vi: 'Dân thường có thực sự hưởng lợi từ tăng trưởng sản xuất?' },
+        { en: 'What is the difference between FDI and FII, and why does it matter for the stock market?', vi: 'Phân biệt FDI và FII, tác động lên chứng khoán ra sao?' },
+        { en: 'Can Vietnam move beyond cheap assembly into high-value semiconductors? What are the biggest bottlenecks?', vi: 'VN có vượt khỏi gia công giá rẻ sang bán dẫn được không?' },
+        { en: 'If infrastructure like Long Thanh Airport finishes on time, how will it change Vietnam’s competitiveness?', vi: 'Hạ tầng như sân bay Long Thành giúp VN cạnh tranh thế nào?' }
+      ]
+    },
+    {
+      id: 'property',
+      label: '🏠 Property (5)',
+      questions: [
+        { en: 'Is it a good time for young people in Vietnam to get on the property ladder without family support?', vi: 'Người trẻ có nên mua nhà lần đầu khi thiếu hỗ trợ gia đình?' },
+        { en: 'Should the government strictly regulate real estate speculators to protect genuine buyers?', vi: 'Có nên siết chặt đầu cơ BĐS để bảo vệ người mua ở thực?' },
+        { en: 'Do you prefer renting long-term and investing the difference in stocks, or taking on a mortgage?', vi: 'Bạn chọn thuê nhà + đầu tư cổ phiếu hay vay mua nhà?' },
+        { en: 'How do wildly fluctuating interest rates affect your personal housing plan?', vi: 'Lãi suất biến động mạnh ảnh hưởng kế hoạch mua nhà thế nào?' },
+        { en: 'Why do Vietnamese families traditionally trust real estate and gold over stocks?', vi: 'Vì sao người Việt chuộng nhà đất & vàng hơn cổ phiếu?' }
+      ]
+    },
+    {
+      id: 'stocks-macro',
+      label: '📈 Stocks & USD (5)',
+      questions: [
+        { en: 'When valuations drop to crisis levels due to foreign selling, is it a buying opportunity or a warning sign?', vi: 'Định giá rẻ vì khối ngoại bán ròng là cơ hội hay cảnh báo?' },
+        { en: 'Why can a booming economy diverge from a flat stock market?', vi: 'Vì sao kinh tế tăng mạnh nhưng chứng khoán đi ngang?' },
+        { en: 'If the US dollar stays strong, how should a Vietnamese investor allocate capital across asset classes?', vi: 'USD mạnh thì nhà đầu tư VN nên phân bổ tài sản ra sao?' },
+        { en: 'Do retail investors stand a chance against massive foreign funds, or should they just buy index funds?', vi: 'Nhỏ lẻ đấu lại quỹ ngoại nổi không hay nên mua quỹ chỉ số?' },
+        { en: 'What does "never put all your eggs in one basket" look like in your real portfolio?', vi: 'Đa dạng hóa danh mục thực tế của bạn gồm những gì?' }
+      ]
+    },
+    {
+      id: 'career-ai',
+      label: '💼 Career & AI (5)',
+      questions: [
+        { en: 'Which parts of your daily job can AI automate right now, and where do humans still win?', vi: 'Phần việc nào AI làm được ngay và phần nào con người vẫn thắng?' },
+        { en: 'Should young professionals chase a higher salary today or invest time learning rare skills for 5 years later?', vi: 'Nên tối ưu lương cao ngay hay học kỹ năng hiếm cho 5 năm tới?' },
+        { en: 'What is one financial mistake people earning 20–30 million VND often fall into?', vi: 'Sai lầm tài chính phổ biến của người lương 20–30 triệu?' },
+        { en: 'How do you define Financial Independence (FIRE) for yourself in Vietnam?', vi: 'Bạn định nghĩa tự do tài chính (FIRE) tại VN như thế nào?' },
+        { en: 'In a layoff risk environment, what is your smartest backup plan?', vi: 'Khi rủi ro mất việc cao, kế hoạch dự phòng thông minh nhất là gì?' }
+      ]
+    }
+  ];
+
+  let activeCoachPackId = 'vn-boom';
+  let selectedCoachQuestion = '';
+
+  function getCoachPacks() {
+    const packs = [...COACH_QUESTION_PACKS];
+    const lesson = getLessonById(currentLessonId);
+    if (lesson) {
+      const lessonQs = [];
+      if (Array.isArray(lesson.coachQuestions) && lesson.coachQuestions.length) {
+        lesson.coachQuestions.forEach(q => lessonQs.push(q));
+      } else if (Array.isArray(lesson.analysis?.criticalQuestions) && lesson.analysis.criticalQuestions.length) {
+        lesson.analysis.criticalQuestions.forEach(q => {
+          lessonQs.push({
+            en: typeof q === 'string' ? q : (q.questionEn || q.questionVi || ''),
+            vi: typeof q === 'string' ? '' : (q.questionVi || '')
+          });
+        });
+      }
+      if (lessonQs.length) {
+        packs.unshift({
+          id: 'current-lesson',
+          label: `🎬 Video hiện tại (${lessonQs.length})`,
+          questions: lessonQs
+        });
+      }
+    }
+    return packs;
+  }
+
+  window.selectCoachPack = function (packId) {
+    activeCoachPackId = packId;
+    renderCoachQuestions();
+  };
+
+  window.pickCoachQuestion = function (enText) {
+    selectedCoachQuestion = enText;
+    document.getElementById('coach-topic').value = enText;
+    renderCoachQuestions();
+    showToast('✓ Đã chọn câu hỏi — bấm Bắt đầu quay / ghi âm nha!');
+  };
+
+  function renderCoachQuestions() {
+    const packs = getCoachPacks();
+    if (!packs.some(p => p.id === activeCoachPackId)) {
+      activeCoachPackId = packs[0].id;
+    }
+    const activePack = packs.find(p => p.id === activeCoachPackId) || packs[0];
+
+    document.getElementById('coach-topic-pills').innerHTML = packs.map(p => `
+      <button type="button" onclick="selectCoachPack('${escapeHtml(p.id)}')"
+        class="px-2.5 py-1 rounded-lg text-[10px] font-bold whitespace-nowrap transition-all ${
+          p.id === activePack.id
+            ? 'bg-indigo-600 text-white shadow-sm'
+            : 'bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+        }">${escapeHtml(p.label)}</button>
+    `).join('');
+
+    document.getElementById('coach-questions-list').innerHTML = activePack.questions.map((q, i) => {
+      const selected = selectedCoachQuestion === q.en;
+      return `
+        <div class="flex items-start gap-1.5 p-2 rounded-lg border transition-all ${
+          selected
+            ? 'bg-indigo-100/90 dark:bg-indigo-900/50 border-indigo-400 dark:border-indigo-600'
+            : 'bg-white dark:bg-slate-900/70 border-slate-200 dark:border-slate-800 hover:border-indigo-300'
+        }">
+          <button type="button" data-q="${escapeHtml(q.en)}" onclick="pickCoachQuestion(this.dataset.q)" class="flex-1 text-left">
+            <p class="text-[11px] font-semibold text-slate-800 dark:text-slate-100 leading-snug">${i + 1}. ${escapeHtml(q.en)}</p>
+            ${q.vi ? `<p class="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">${escapeHtml(q.vi)}</p>` : ''}
+          </button>
+          <button type="button" data-word="${escapeHtml(q.en)}" onclick="speakWord(this.dataset.word)" class="flex-none text-xs text-slate-400 hover:text-indigo-600 p-0.5" title="Nghe câu hỏi">🔊</button>
+        </div>
+      `;
+    }).join('');
+  }
+
+  window.generate5QuestionsForLesson = async function () {
+    const lesson = customLessons.find(l => l.id === currentLessonId);
+    if (!lesson) return showToast('Hãy mở 1 video YouTube của bạn trước để tạo 5 câu hỏi riêng!');
+    const text = lesson.plainText || (lesson.lines || []).map(l => l.text).join(' ');
+    if (!text.trim()) return showToast('Video này chưa có transcript!');
+    const apiKey = getGeminiKey();
+    if (!apiKey) { openSettingsModal(); return showToast('Hãy cài Gemini API Key trước!'); }
+
+    const btn = document.getElementById('gen-5q-btn');
+    btn.disabled = true;
+    btn.textContent = '⏳ Đang tạo...';
+    try {
+      const schema = {
+        type: 'OBJECT',
+        required: ['questions'],
+        properties: {
+          questions: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              required: ['en', 'vi'],
+              properties: { en: { type: 'STRING' }, vi: { type: 'STRING' } }
+            }
+          }
+        }
+      };
+      const prompt = `Create EXACTLY 5 engaging IELTS/Debate speaking questions based on this video "${lesson.title}" for a Vietnamese learner.
+Mix: 1 summary question, 1 opinion question, 1 Vietnam-context application, 1 critical challenge/counter-argument, 1 takeaway question.
+Transcript: ${text.slice(0, 6000)}`;
+      const models = [...new Set([getGeminiModel(), 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.5-flash'])];
+      let resData = null;
+      for (const m of models) {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0.4 }
+          })
+        });
+        if (res.ok) { resData = await res.json(); break; }
+      }
+      if (!resData) throw new Error('Model đang quá tải.');
+      const parsed = extractJsonFromText(resData.candidates[0].content.parts.map(p => p.text || '').join(''));
+      lesson.coachQuestions = (parsed.questions || []).slice(0, 5);
+      saveJSON(STORAGE_KEYS.customLessons, customLessons);
+      activeCoachPackId = 'current-lesson';
+      renderCoachQuestions();
+      showToast('✓ Đã tạo xong 5 câu hỏi Debate cho video này!');
+    } catch (err) {
+      showToast(`❌ ${err.message}`);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✨ Tạo 5 câu cho video này';
+    }
+  };
+
   window.openCoachModal = function () {
     const lesson = getLessonById(currentLessonId);
     const topicEl = document.getElementById('coach-topic');
+    if (lesson && lesson.coachQuestions?.length) {
+      activeCoachPackId = 'current-lesson';
+    } else if (lesson && lesson.analysis?.criticalQuestions?.length) {
+      activeCoachPackId = 'current-lesson';
+    }
     if (lesson && !topicEl.value.trim()) {
       topicEl.value = lesson.title;
     }
+    renderCoachQuestions();
     setCoachMode(coachMode);
     renderCoachHistory();
     document.getElementById('coach-modal').classList.remove('hidden');
@@ -2107,7 +2293,10 @@ Return ONLY valid JSON matching the schema:
     }
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      return setCoachStatus('⚠️ Trình duyệt không hỗ trợ ghi trực tiếp — hãy dùng nút "📤 Upload file" nhé!', 'err');
+      const insecureHint = location.protocol === 'file:'
+        ? 'Bạn đang mở file trực tiếp (file://). Hãy mở bằng link https://louisldt311-ctrl.github.io/english-shadowing-hub/ mới bật được camera!'
+        : 'Trình duyệt không hỗ trợ ghi trực tiếp — hãy dùng nút "📱 Cam máy" hoặc "📤 Upload file"!';
+      return setCoachStatus(`⚠️ ${insecureHint}`, 'err');
     }
 
     const isVideo = coachMode === 'video';
@@ -2120,30 +2309,70 @@ Return ONLY valid JSON matching the schema:
       document.getElementById('coach-dl-btn').classList.add('hidden');
       document.getElementById('coach-analyze-btn').disabled = true;
 
-      const constraints = isVideo
-        ? { audio: { echoCancellation: true, noiseSuppression: true }, video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 18, max: 24 }, facingMode: 'user' } }
-        : { audio: { echoCancellation: true, noiseSuppression: true }, video: false };
-
-      coachStream = await navigator.mediaDevices.getUserMedia(constraints);
+      // Progressive getUserMedia fallback (never fail just because 640x360/18fps isn't supported!)
+      if (isVideo) {
+        const attempts = [
+          { audio: { echoCancellation: true, noiseSuppression: true }, video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 18 }, facingMode: 'user' } },
+          { audio: true, video: { facingMode: 'user' } },
+          { audio: true, video: true },
+          { audio: false, video: true }
+        ];
+        let lastMediaErr = null;
+        for (const c of attempts) {
+          try {
+            coachStream = await navigator.mediaDevices.getUserMedia(c);
+            if (!c.audio) showToast('⚠️ Không mở được mic — đang quay video không tiếng.');
+            break;
+          } catch (e) {
+            lastMediaErr = e;
+            if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') throw e;
+          }
+        }
+        if (!coachStream) throw lastMediaErr || new Error('Không khởi tạo được camera.');
+      } else {
+        try {
+          coachStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+        } catch (e) {
+          if (e.name === 'NotAllowedError' || e.name === 'PermissionDeniedError') throw e;
+          coachStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: false });
+        }
+      }
 
       if (isVideo) {
         const lv = document.getElementById('coach-live-video');
         lv.srcObject = coachStream;
+        lv.muted = true;
         lv.classList.remove('hidden');
         document.getElementById('coach-placeholder').classList.add('hidden');
+        await lv.play().catch(() => {});
       } else {
         document.getElementById('coach-placeholder').classList.remove('hidden');
         document.getElementById('coach-ph-icon').textContent = '🎙️';
         document.getElementById('coach-ph-text').textContent = 'Đang ghi âm... nói rõ ràng vào mic nha!';
       }
 
+      // Safe MediaRecorder constructor fallback across Chrome / Edge / Safari iOS
       const mimeType = pickSupportedMime(isVideo);
-      const options = mimeType
-        ? (isVideo ? { mimeType, videoBitsPerSecond: 380000, audioBitsPerSecond: 48000 } : { mimeType, audioBitsPerSecond: 48000 })
-        : undefined;
-
       coachChunks = [];
-      coachRecorder = new MediaRecorder(coachStream, options);
+      let recorderErr = null;
+      const optionTries = [];
+      if (mimeType) {
+        optionTries.push(isVideo ? { mimeType, videoBitsPerSecond: 380000, audioBitsPerSecond: 48000 } : { mimeType, audioBitsPerSecond: 48000 });
+        optionTries.push({ mimeType });
+      }
+      optionTries.push(undefined);
+
+      coachRecorder = null;
+      for (const opts of optionTries) {
+        try {
+          coachRecorder = opts ? new MediaRecorder(coachStream, opts) : new MediaRecorder(coachStream);
+          break;
+        } catch (re) {
+          recorderErr = re;
+        }
+      }
+      if (!coachRecorder) throw recorderErr || new Error('Trình duyệt không hỗ trợ MediaRecorder.');
+
       coachRecorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) coachChunks.push(ev.data);
       };
@@ -2160,7 +2389,11 @@ Return ONLY valid JSON matching the schema:
         recBtn.className = 'flex-1 py-2.5 px-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-sm transition-all';
       };
 
-      coachRecorder.start(500);
+      try {
+        coachRecorder.start(500);
+      } catch {
+        coachRecorder.start();
+      }
       coachStartTs = Date.now();
       document.getElementById('coach-rec-badge').classList.remove('hidden');
       document.getElementById('coach-timer').textContent = '00:00';
@@ -2173,7 +2406,15 @@ Return ONLY valid JSON matching the schema:
       document.getElementById('coach-status').classList.add('hidden');
     } catch (err) {
       stopCoachTracks();
-      setCoachStatus(`❌ Không mở được camera/micro: ${err.message}. Hãy cấp quyền trong trình duyệt hoặc dùng "Upload file".`, 'err');
+      let friendly = err.message || String(err);
+      if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+        friendly = 'Trình duyệt đang chặn quyền Camera/Mic! Bấm biểu tượng ổ khóa 🔒 cạnh thanh địa chỉ → Cho phép Camera & Micro → tải lại trang.';
+      } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+        friendly = 'Không tìm thấy Camera/Micro trên thiết bị! Bạn có thể chuyển sang "🎙️ Ghi âm" hoặc bấm "📤 Upload file".';
+      } else if (err.name === 'NotReadableError' || err.name === 'TrackStartError') {
+        friendly = 'Camera đang bị ứng dụng khác (Zoom, Teams, Zalo, tab khác...) chiếm dụng! Hãy tắt app đó rồi thử lại.';
+      }
+      setCoachStatus(`❌ Không quay được: ${friendly}`, 'err');
     }
   };
 

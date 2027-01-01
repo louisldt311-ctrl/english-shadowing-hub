@@ -19,7 +19,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;600;700&family=Fraunces:ital,opsz,wght@0,9..144,600;0,9..144,700;1,9..144,500&family=Quicksand:wght@500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="styles.css?v=3.8">
+  <link rel="stylesheet" href="styles.css?v=3.9">
 </head>
 <body class="bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-100 h-[100dvh] overflow-hidden flex flex-col">
 
@@ -50,7 +50,7 @@
         <div class="min-w-0 hidden sm:block">
           <div class="flex items-center gap-1.5">
             <span class="font-display italic font-semibold text-sm tracking-tight text-amber-700 dark:text-amber-200 group-hover:underline">← B-612 · english/</span>
-            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-400/20 text-amber-800 dark:text-amber-200 border border-amber-300/40">v3.8 Prince</span>
+            <span class="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-amber-100 dark:bg-amber-400/20 text-amber-800 dark:text-amber-200 border border-amber-300/40">v3.9 Prince</span>
           </div>
         </div>
       </a>
@@ -757,10 +757,70 @@
     </div>
   </div>
 
+  <!-- Floating English Chat Tutor Button -->
+  <button id="chat-fab" onclick="toggleChatDrawer()" title="Mở khung chat luyện tiếng Anh (tự lưu lịch sử)"
+    class="btn-scarf fixed bottom-4 right-4 z-[9985] px-4 py-2.5 rounded-full text-xs sm:text-sm flex items-center gap-2 shadow-2xl">
+    <span>💬</span><span class="hidden sm:inline">English Chat</span>
+    <span id="chat-fab-count" class="hidden px-1.5 py-0.5 text-[10px] rounded-full bg-indigo-950/80 text-amber-200 font-mono">0</span>
+  </button>
+
+  <!-- Slide-over Persistent English Chat Drawer -->
+  <div id="chat-drawer" class="hidden fixed inset-y-0 right-0 z-[9988] w-full sm:w-[420px] bg-white dark:bg-slate-900 border-l border-amber-300/30 shadow-2xl flex flex-col">
+    <!-- Drawer Header -->
+    <div class="px-4 py-3.5 border-b border-amber-300/20 flex items-center justify-between gap-2 flex-none">
+      <div class="flex items-center gap-2.5 min-w-0">
+        <img src="assets/hermit-prince.jpg" alt="Tutor" class="w-8 h-8 rounded-full object-cover ring-1 ring-amber-300/60 flex-none">
+        <div class="min-w-0">
+          <h3 class="font-display font-bold text-sm text-slate-900 dark:text-amber-100 truncate">English Tutor Chat</h3>
+          <p class="text-[10px] text-slate-500 dark:text-slate-400">Tự lưu vĩnh viễn trong trình duyệt • Học lại bất kỳ lúc nào</p>
+        </div>
+      </div>
+      <button onclick="toggleChatDrawer(false)" class="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">✕</button>
+    </div>
+
+    <!-- Mode + Search + Actions -->
+    <div class="px-3.5 py-2.5 border-b border-slate-200 dark:border-slate-800 space-y-2 flex-none bg-slate-50/70 dark:bg-slate-950/40">
+      <div class="flex items-center justify-between gap-1.5">
+        <div class="flex items-center gap-1 bg-slate-200/70 dark:bg-slate-800 p-0.5 rounded-lg">
+          <button onclick="setChatMode('en')" id="cmode-en" class="px-2.5 py-1 rounded-md text-[11px] font-bold transition-all">🇬🇧 English Only</button>
+          <button onclick="setChatMode('bi')" id="cmode-bi" class="px-2.5 py-1 rounded-md text-[11px] font-bold transition-all">🌏 EN + Việt</button>
+        </div>
+        <div class="flex items-center gap-1">
+          <button onclick="exportChatHistory()" title="Xuất lịch sử chat ra Markdown" class="px-2 py-1 rounded-md text-[11px] font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">⬇️</button>
+          <button onclick="clearChatHistory()" title="Xóa lịch sử chat" class="px-2 py-1 rounded-md text-[11px] font-semibold border border-rose-200 dark:border-rose-900 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/40">🗑️</button>
+        </div>
+      </div>
+      <input id="chat-search" oninput="renderChatMessages()" placeholder="🔍 Tìm lại từ / câu hỏi đã hỏi trước đây..."
+        class="w-full px-3 py-1.5 text-xs rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 outline-none focus:border-amber-400">
+      <div class="flex items-center gap-1 overflow-x-auto no-scrollbar">
+        <button onclick="fillChatPrompt('Give me 3 natural daily examples and IPA for: ')" class="px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap bg-amber-100/80 dark:bg-amber-400/15 text-amber-900 dark:text-amber-200 border border-amber-300/30">+ 3 ví dụ</button>
+        <button onclick="fillChatPrompt('Fix my English sentence and make it sound natural: ')" class="px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap bg-indigo-100/80 dark:bg-indigo-500/15 text-indigo-800 dark:text-indigo-200 border border-indigo-300/30">Sửa câu giúp tôi</button>
+        <button onclick="fillChatPrompt('What is the difference between ')" class="px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap bg-emerald-100/80 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border border-emerald-300/30">Phân biệt 2 từ</button>
+        <button onclick="fillChatPrompt('Quiz me with 3 short questions using the words we discussed!')" class="px-2 py-0.5 rounded-full text-[10px] font-semibold whitespace-nowrap bg-rose-100/80 dark:bg-rose-500/15 text-rose-800 dark:text-rose-200 border border-rose-300/30">Quiz ôn tập</button>
+      </div>
+    </div>
+
+    <!-- Messages Scroll Area -->
+    <div id="chat-messages" class="flex-1 overflow-y-auto p-3.5 space-y-3 text-xs sm:text-[13px]"></div>
+
+    <!-- Composer -->
+    <form onsubmit="sendChatMessage(event)" class="p-3 border-t border-slate-200 dark:border-slate-800 flex-none space-y-1.5 bg-white dark:bg-slate-900">
+      <div class="flex items-end gap-2">
+        <textarea id="chat-input" rows="2" placeholder="Hỏi bất kỳ từ, cụm từ hoặc tập chat tiếng Anh... (Enter để gửi)"
+          class="flex-1 px-3 py-2 text-xs sm:text-sm rounded-xl bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none focus:border-amber-400 resize-none"></textarea>
+        <button type="submit" id="chat-send-btn" class="btn-scarf px-3.5 py-2.5 rounded-xl text-xs font-bold flex-none">Gửi</button>
+      </div>
+      <label class="flex items-center gap-1.5 text-[10px] text-slate-400 cursor-pointer">
+        <input id="chat-use-ctx" type="checkbox" checked class="accent-amber-500">
+        <span>Kèm ngữ cảnh video đang mở để hỏi đúng nghĩa trong bài</span>
+      </label>
+    </form>
+  </div>
+
   <!-- YouTube IFrame API -->
   <script src="https://www.youtube.com/iframe_api"></script>
   <script src="passcode.js?v=1"></script>
-  <script src="data.js?v=3.8"></script>
-  <script src="app.js?v=3.8"></script>
+  <script src="data.js?v=3.9"></script>
+  <script src="app.js?v=3.9"></script>
 </body>
 </html>

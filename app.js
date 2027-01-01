@@ -1375,7 +1375,10 @@ ${fullText.slice(0, 6000)}`;
             <button data-word="${escapeHtml(selected)}" onclick="speakWord(this.dataset.word)" class="hover:text-white">🔊</button>
           </div>
           <div class="text-emerald-400 font-bold text-sm mb-2">${escapeHtml(translated || 'Không dịch được')}</div>
-          <button onclick="saveFromTooltip()" class="w-full py-1 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold">＋ Lưu vào Bảng Từ Vựng</button>
+          <div class="grid grid-cols-2 gap-1.5">
+            <button onclick="saveFromTooltip()" class="py-1 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-[11px] font-semibold">＋ Lưu từ</button>
+            <button onclick="askTutorFromTooltip()" class="py-1 px-2 rounded-lg bg-amber-400 hover:bg-amber-300 text-indigo-950 text-[11px] font-bold">💬 Hỏi Tutor</button>
+          </div>
         `;
       })
       .catch(() => {
@@ -2097,6 +2100,7 @@ Return ONLY valid JSON matching the schema:
       closeVocabBankModal();
       closeCoachModal();
       closeUsageModal();
+      toggleChatDrawer(false);
       closeLightbox();
       tooltip.style.display = 'none';
       return;
@@ -3351,10 +3355,236 @@ Explain feedback in natural Vietnamese while keeping English examples accurate.`
     }
   }
 
+  // --- Persistent English Chat Tutor (v3.9) ---
+  const CHAT_KEY = 'sh_english_chat_v1';
+  const CHAT_MODE_KEY = 'sh_english_chat_mode_v1';
+  let chatMessages = loadJSON(CHAT_KEY, []);
+  let chatMode = localStorage.getItem(CHAT_MODE_KEY) || 'en';
+  let chatSending = false;
+
+  function updateChatFabCount() {
+    const el = document.getElementById('chat-fab-count');
+    if (!el) return;
+    if (chatMessages.length > 0) {
+      el.textContent = chatMessages.length;
+      el.classList.remove('hidden');
+    } else {
+      el.classList.add('hidden');
+    }
+  }
+
+  window.toggleChatDrawer = function (force) {
+    const d = document.getElementById('chat-drawer');
+    if (!d) return;
+    const willOpen = force !== undefined ? force : d.classList.contains('hidden');
+    d.classList.toggle('hidden', !willOpen);
+    if (willOpen) {
+      setChatMode(chatMode);
+      renderChatMessages();
+      const inp = document.getElementById('chat-input');
+      if (inp) setTimeout(() => inp.focus(), 80);
+    }
+  };
+
+  window.setChatMode = function (mode) {
+    chatMode = mode;
+    localStorage.setItem(CHAT_MODE_KEY, mode);
+    const enBtn = document.getElementById('cmode-en');
+    const biBtn = document.getElementById('cmode-bi');
+    if (enBtn) enBtn.className = mode === 'en' ? 'px-2.5 py-1 rounded-md text-[11px] font-bold transition-all bg-white dark:bg-slate-900 text-indigo-700 dark:text-amber-300 shadow-sm' : 'px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all text-slate-500';
+    if (biBtn) biBtn.className = mode === 'bi' ? 'px-2.5 py-1 rounded-md text-[11px] font-bold transition-all bg-white dark:bg-slate-900 text-indigo-700 dark:text-amber-300 shadow-sm' : 'px-2.5 py-1 rounded-md text-[11px] font-semibold transition-all text-slate-500';
+  };
+
+  window.fillChatPrompt = function (text) {
+    const inp = document.getElementById('chat-input');
+    if (!inp) return;
+    inp.value = text;
+    inp.focus();
+  };
+
+  window.askTutorFromTooltip = function () {
+    const term = lastTooltipData?.term;
+    if (!term) return;
+    tooltip.style.display = 'none';
+    toggleChatDrawer(true);
+    fillChatPrompt(`Explain "${term}" in simple terms, give its IPA, 3 natural daily examples, and any common mistake to avoid.`);
+  };
+
+  function formatChatText(txt) {
+    return escapeHtml(txt)
+      .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
+      .replace(/`([^`]+)`/g, '<code class="px-1 py-0.5 rounded bg-black/10 dark:bg-white/10 font-mono text-[11px]">$1</code>')
+      .replace(/\n/g, '<br>');
+  }
+
+  window.renderChatMessages = function () {
+    const box = document.getElementById('chat-messages');
+    if (!box) return;
+    updateChatFabCount();
+
+    const q = (document.getElementById('chat-search')?.value || '').toLowerCase().trim();
+    const list = q ? chatMessages.filter(m => (m.text || '').toLowerCase().includes(q)) : chatMessages;
+
+    if (!list.length) {
+      box.innerHTML = chatMessages.length
+        ? `<p class="text-center text-xs text-slate-400 py-8 italic">Không tìm thấy tin nhắn chứa "${escapeHtml(q)}".</p>`
+        : `<div class="text-center py-8 px-4 space-y-2.5">
+            <p class="text-3xl">🌹💬</p>
+            <p class="font-display font-bold text-sm text-slate-800 dark:text-amber-100">Chào bạn! Hỏi bất kỳ từ nào nhé</p>
+            <p class="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">Mọi cuộc trò chuyện ở đây đều <strong>tự động lưu lại trong trình duyệt</strong> để lần sau mở lên bạn tìm & ôn lại dễ dàng!</p>
+          </div>`;
+      return;
+    }
+
+    box.innerHTML = list.map((m, idx) => {
+      const isUser = m.role === 'user';
+      const timeStr = m.ts ? new Date(m.ts).toLocaleString('vi-VN', { hour: '2-digit', minute: '2-digit', day: '2-digit', month: '2-digit' }) : '';
+      return `
+        <div class="flex flex-col ${isUser ? 'items-end' : 'items-start'} gap-1">
+          <div class="max-w-[88%] rounded-2xl px-3.5 py-2.5 leading-relaxed ${
+            isUser
+              ? 'bg-amber-400/90 text-indigo-950 font-medium rounded-br-sm'
+              : 'bg-slate-100 dark:bg-slate-800 text-slate-800 dark:text-slate-100 border border-slate-200/70 dark:border-amber-300/15 rounded-bl-sm'
+          }">
+            <div>${formatChatText(m.text)}</div>
+          </div>
+          <div class="flex items-center gap-2 px-1 text-[10px] text-slate-400">
+            <span>${escapeHtml(timeStr)}</span>
+            ${!isUser ? `<button data-word="${escapeHtml(m.text.slice(0, 400))}" onclick="speakWord(this.dataset.word)" class="hover:text-amber-400" title="Nghe đọc">🔊</button>` : ''}
+            <button data-word="${escapeHtml(m.text)}" onclick="copyText(this.dataset.word)" class="hover:text-amber-400" title="Copy">📋</button>
+          </div>
+        </div>
+      `;
+    }).join('');
+
+    if (!q) box.scrollTop = box.scrollHeight;
+  };
+
+  window.sendChatMessage = async function (e) {
+    e.preventDefault();
+    if (chatSending) return;
+    const inp = document.getElementById('chat-input');
+    const text = (inp?.value || '').trim();
+    if (!text) return;
+
+    const apiKey = getGeminiKey();
+    if (!apiKey) {
+      openSettingsModal();
+      showToast('Hãy cài Gemini API Key trước để chat với English Tutor!');
+      return;
+    }
+
+    chatMessages.push({ role: 'user', text, ts: new Date().toISOString() });
+    saveJSON(CHAT_KEY, chatMessages);
+    inp.value = '';
+    renderChatMessages();
+
+    // Add temporary typing indicator
+    const box = document.getElementById('chat-messages');
+    const typingEl = document.createElement('div');
+    typingEl.className = 'text-[11px] text-amber-500 italic px-2';
+    typingEl.textContent = '✨ Tutor đang trả lời...';
+    box.appendChild(typingEl);
+    box.scrollTop = box.scrollHeight;
+
+    chatSending = true;
+    const sendBtn = document.getElementById('chat-send-btn');
+    if (sendBtn) sendBtn.disabled = true;
+
+    try {
+      const useCtx = document.getElementById('chat-use-ctx')?.checked;
+      const lesson = useCtx ? getLessonById(currentLessonId) : null;
+      const lessonCtx = lesson
+        ? `\nCurrently open lesson: "${lesson.title}". Excerpt: "${(lesson.plainText || '').slice(0, 1200)}"`
+        : '';
+
+      const langRule = chatMode === 'en'
+        ? 'Respond ONLY in clear, natural English (CEFR B2-C1). If the user makes a grammar mistake, add a brief friendly "Quick fix:" line.'
+        : 'Answer in English for examples/pronunciation, and explain nuances clearly in natural Vietnamese so a Vietnamese learner understands deeply.';
+
+      const systemPrompt = `You are a warm, sharp English speaking & vocabulary tutor inside the user's personal B-612 Little Prince learning app.
+${langRule}
+Keep replies concise, well-formatted with bullet points, bold key terms, IPA when discussing words, and practical everyday examples.${lessonCtx}`;
+
+      // Send last 12 turns for smooth multi-turn memory without bloating tokens
+      const recent = chatMessages.slice(-12).map(m => ({
+        role: m.role === 'user' ? 'user' : 'model',
+        parts: [{ text: m.text }]
+      }));
+
+      const body = JSON.stringify({
+        systemInstruction: { parts: [{ text: systemPrompt }] },
+        contents: recent,
+        generationConfig: { temperature: 0.45 }
+      });
+
+      const candidates = [...new Set([getGeminiModel(), 'gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-3.5-flash'])];
+      let resData = null, lastErr = null;
+      for (const m of candidates) {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body
+        });
+        const j = await res.json().catch(() => ({}));
+        if (res.ok) { resData = j; recordTokenUsage('English Chat Tutor', m, j?.usageMetadata); break; }
+        lastErr = new Error(j?.error?.message || `HTTP ${res.status}`);
+        if (res.status === 401 || res.status === 403) throw lastErr;
+      }
+      if (!resData) throw lastErr || new Error('Không kết nối được Gemini.');
+
+      const reply = resData?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
+      if (!reply) throw new Error('Model không trả về nội dung.');
+
+      chatMessages.push({ role: 'model', text: reply, ts: new Date().toISOString() });
+      saveJSON(CHAT_KEY, chatMessages);
+      renderChatMessages();
+    } catch (err) {
+      typingEl.remove();
+      showToast(`❌ Lỗi chat: ${err.message}`);
+    } finally {
+      chatSending = false;
+      if (sendBtn) sendBtn.disabled = false;
+      if (typingEl.isConnected) typingEl.remove();
+    }
+  };
+
+  window.clearChatHistory = function () {
+    if (!chatMessages.length) return;
+    if (!confirm('Xóa toàn bộ lịch sử English Chat? (Nên bấm ⬇️ xuất Markdown trước để lưu kỷ niệm!)')) return;
+    chatMessages = [];
+    saveJSON(CHAT_KEY, chatMessages);
+    renderChatMessages();
+    showToast('Đã xóa lịch sử chat.');
+  };
+
+  window.exportChatHistory = function () {
+    if (!chatMessages.length) return showToast('Chưa có lịch sử chat để xuất!');
+    const md = chatMessages.map(m => {
+      const who = m.role === 'user' ? '### 🙋 You' : '### 🌹 Tutor';
+      const ts = m.ts ? ` (${new Date(m.ts).toLocaleString('vi-VN')})` : '';
+      return `${who}${ts}\n${m.text}\n`;
+    }).join('\n---\n\n');
+    const blob = new Blob([`# English Tutor Chat Log\n\n${md}`], { type: 'text/markdown;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `english-chat-log-${new Date().toISOString().slice(0, 10)}.md`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+    showToast('✓ Đã xuất lịch sử chat (.md)!');
+  };
+
+  // Allow Enter to send (Shift+Enter for new line) inside chat composer
+  document.getElementById('chat-input')?.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      document.getElementById('chat-send-btn')?.click();
+    }
+  });
+
   // --- Boot ---
   initThemeAndStatus();
   spawnPrinceAtmosphere();
   updateUsageBar();
+  updateChatFabCount();
   const initialLesson = getLessonById(currentLessonId);
   if (initialLesson) selectLesson(initialLesson.id);
   else showEmptyState();

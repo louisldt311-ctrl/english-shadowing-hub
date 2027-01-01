@@ -2289,19 +2289,31 @@ Transcript: ${text.slice(0, 6000)}`;
     if (camRow) camRow.classList.toggle('hidden', mode !== 'video');
   };
 
-  async function refreshCameraList() {
+  function pickPreferredRealCamera(cams) {
+    if (!cams.length) return null;
+    const isVirtualOrPhone = (label) => /phone|mobile|virtual|link to windows|droid|iriun|camo|obs|continuity|pixel|iphone|galaxy|samsung/i.test(label || '');
+    const real = cams.find(c => /integrated|webcam|hd camera|facetime|built-in|usb/i.test(c.label || '') && !isVirtualOrPhone(c.label));
+    if (real) return real;
+    return cams.find(c => !isVirtualOrPhone(c.label)) || cams[0];
+  }
+
+  async function refreshCameraList(autoPickReal = false) {
     const sel = document.getElementById('coach-cam-select');
-    if (!sel || !navigator.mediaDevices?.enumerateDevices) return;
+    if (!sel || !navigator.mediaDevices?.enumerateDevices) return null;
     try {
       const devices = await navigator.mediaDevices.enumerateDevices();
       const cams = devices.filter(d => d.kind === 'videoinput');
-      if (!cams.length) return;
+      if (!cams.length) return null;
       const prev = sel.value;
       sel.innerHTML = cams.map((c, idx) =>
         `<option value="${escapeHtml(c.deviceId)}">📷 ${escapeHtml(c.label || `Camera ${idx + 1}`)}</option>`
       ).join('');
-      if (prev && cams.some(c => c.deviceId === prev)) sel.value = prev;
-    } catch { /* ignore */ }
+      const chosen = (prev && cams.some(c => c.deviceId === prev) && !autoPickReal)
+        ? cams.find(c => c.deviceId === prev)
+        : pickPreferredRealCamera(cams);
+      if (chosen) sel.value = chosen.deviceId;
+      return chosen || null;
+    } catch { return null; }
   }
 
   function isVideoFrameBlack(videoEl) {
@@ -2384,9 +2396,16 @@ Transcript: ${text.slice(0, 6000)}`;
       document.getElementById('coach-dl-btn').classList.add('hidden');
       document.getElementById('coach-analyze-btn').disabled = true;
 
-      // Progressive getUserMedia fallback (never fail just because 640x360/18fps isn't supported!)
+      // Progressive getUserMedia fallback + AUTO-AVOID Phone Link / Virtual Camera!
       if (isVideo) {
-        const selCamId = document.getElementById('coach-cam-select')?.value || '';
+        let selCamId = document.getElementById('coach-cam-select')?.value || '';
+        // If user hasn't picked a specific camera yet, try discovering & selecting real Integrated Webcam
+        if (!selCamId) {
+          const detected = await refreshCameraList(true);
+          if (detected && detected.label && !/phone|mobile|virtual|link to windows/i.test(detected.label)) {
+            selCamId = detected.deviceId;
+          }
+        }
         const baseVid = selCamId ? { deviceId: { exact: selCamId } } : { facingMode: 'user' };
         const attempts = [
           { audio: { echoCancellation: true, noiseSuppression: true }, video: { ...baseVid, width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 18 } } },
@@ -2406,7 +2425,17 @@ Transcript: ${text.slice(0, 6000)}`;
           }
         }
         if (!coachStream) throw lastMediaErr || new Error('Không khởi tạo được camera.');
-        refreshCameraList();
+
+        // If labels were hidden before permission and Chrome picked a Phone Link / Virtual camera, auto-switch to real webcam!
+        const firstTrackLabel = coachStream.getVideoTracks()[0]?.label || '';
+        const bestCam = await refreshCameraList(!selCamId);
+        if (!selCamId && bestCam && bestCam.deviceId && /phone|mobile|virtual|link to windows/i.test(firstTrackLabel) && bestCam.label !== firstTrackLabel) {
+          coachStream.getVideoTracks().forEach(t => t.stop());
+          try {
+            coachStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: { deviceId: { exact: bestCam.deviceId } } });
+            showToast(`📷 Đã tự chuyển từ camera điện thoại sang ${bestCam.label}!`);
+          } catch { /* keep fallback */ }
+        }
       } else {
         try {
           coachStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });

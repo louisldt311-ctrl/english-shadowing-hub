@@ -2285,6 +2285,79 @@ Transcript: ${text.slice(0, 6000)}`;
     document.getElementById('coach-rec-btn').textContent = mode === 'video'
       ? '● Bắt đầu quay video'
       : '● Bắt đầu ghi âm';
+    const camRow = document.getElementById('coach-cam-row');
+    if (camRow) camRow.classList.toggle('hidden', mode !== 'video');
+  };
+
+  async function refreshCameraList() {
+    const sel = document.getElementById('coach-cam-select');
+    if (!sel || !navigator.mediaDevices?.enumerateDevices) return;
+    try {
+      const devices = await navigator.mediaDevices.enumerateDevices();
+      const cams = devices.filter(d => d.kind === 'videoinput');
+      if (!cams.length) return;
+      const prev = sel.value;
+      sel.innerHTML = cams.map((c, idx) =>
+        `<option value="${escapeHtml(c.deviceId)}">📷 ${escapeHtml(c.label || `Camera ${idx + 1}`)}</option>`
+      ).join('');
+      if (prev && cams.some(c => c.deviceId === prev)) sel.value = prev;
+    } catch { /* ignore */ }
+  }
+
+  function isVideoFrameBlack(videoEl) {
+    try {
+      if (!videoEl.videoWidth || !videoEl.videoHeight) return true;
+      const cv = document.createElement('canvas');
+      cv.width = 32; cv.height = 18;
+      const ctx = cv.getContext('2d');
+      ctx.drawImage(videoEl, 0, 0, 32, 18);
+      const px = ctx.getImageData(0, 0, 32, 18).data;
+      let total = 0;
+      for (let i = 0; i < px.length; i += 4) total += px[i] + px[i+1] + px[i+2];
+      const avg = total / (32 * 18 * 3);
+      return avg < 3.5;
+    } catch {
+      return false;
+    }
+  }
+
+  window.testCoachCamera = async function () {
+    if (coachRecorder && coachRecorder.state === 'recording') return;
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return setCoachStatus('⚠️ Trình duyệt không hỗ trợ camera — hãy mở bằng link https://!', 'err');
+    }
+    const selCamId = document.getElementById('coach-cam-select')?.value || '';
+    const vConstraint = selCamId ? { deviceId: { exact: selCamId } } : true;
+    try {
+      stopCoachTracks();
+      document.getElementById('coach-playback-video').classList.add('hidden');
+      coachStream = await navigator.mediaDevices.getUserMedia({ video: vConstraint, audio: false });
+      await refreshCameraList();
+      const lv = document.getElementById('coach-live-video');
+      lv.srcObject = coachStream;
+      lv.muted = true;
+      lv.classList.remove('hidden');
+      document.getElementById('coach-placeholder').classList.add('hidden');
+      await lv.play().catch(() => {});
+
+      const vt = coachStream.getVideoTracks()[0];
+      const label = vt?.label || 'Camera';
+      setCoachStatus(`📷 Đang mở: ${label} — chờ 1 giây để kiểm tra khung hình...`, 'info');
+      setTimeout(() => {
+        if (!lv.srcObject) return;
+        const w = lv.videoWidth, h = lv.videoHeight;
+        if (!w || !h) {
+          setCoachStatus(`⚠️ ${label}: chưa nhận được khung hình (0×0). Hãy kiểm tra nắp che cam hoặc phím tắt tắt camera trên bàn phím laptop (F8/Fn)!`, 'err');
+        } else if (isVideoFrameBlack(lv)) {
+          setCoachStatus(`⚠️ ${label} (${w}×${h}): hình đang ĐEN XÌ! Kiểm tra nắp gạt vật lý trên webcam hoặc nút tắt camera trên laptop nhé.`, 'err');
+        } else {
+          setCoachStatus(`✅ Camera OK! Đang thấy hình rõ (${label} • ${w}×${h}). Bấm "● Bắt đầu quay video" được luôn!`, 'ok');
+        }
+      }, 1200);
+    } catch (err) {
+      stopCoachTracks();
+      setCoachStatus(`❌ Không mở được camera: ${err.name} — ${err.message}`, 'err');
+    }
   };
 
   window.toggleCoachRecording = async function () {
@@ -2313,9 +2386,11 @@ Transcript: ${text.slice(0, 6000)}`;
 
       // Progressive getUserMedia fallback (never fail just because 640x360/18fps isn't supported!)
       if (isVideo) {
+        const selCamId = document.getElementById('coach-cam-select')?.value || '';
+        const baseVid = selCamId ? { deviceId: { exact: selCamId } } : { facingMode: 'user' };
         const attempts = [
-          { audio: { echoCancellation: true, noiseSuppression: true }, video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 18 }, facingMode: 'user' } },
-          { audio: true, video: { facingMode: 'user' } },
+          { audio: { echoCancellation: true, noiseSuppression: true }, video: { ...baseVid, width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 18 } } },
+          { audio: true, video: baseVid },
           { audio: true, video: true },
           { audio: false, video: true }
         ];
@@ -2331,6 +2406,7 @@ Transcript: ${text.slice(0, 6000)}`;
           }
         }
         if (!coachStream) throw lastMediaErr || new Error('Không khởi tạo được camera.');
+        refreshCameraList();
       } else {
         try {
           coachStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
@@ -2347,6 +2423,18 @@ Transcript: ${text.slice(0, 6000)}`;
         lv.classList.remove('hidden');
         document.getElementById('coach-placeholder').classList.add('hidden');
         await lv.play().catch(() => {});
+
+        const vt = coachStream.getVideoTracks()[0];
+        if (!vt || vt.readyState !== 'live') {
+          setCoachStatus('⚠️ Không có luồng hình ảnh từ camera — chỉ thu được tiếng!', 'err');
+        } else {
+          setCoachStatus(`🔴 Đang quay: ${vt.label || 'Camera'} • Mic: ${coachStream.getAudioTracks().length ? 'OK' : 'Không'}`, 'info');
+          setTimeout(() => {
+            if (coachRecorder && coachRecorder.state === 'recording' && isVideoFrameBlack(lv)) {
+              setCoachStatus('⚠️ Hình ảnh từ camera đang ĐEN XÌ! Kiểm tra nắp gạt webcam, phím tắt camera laptop (F8/Fn), hoặc đổi camera ở menu bên trên nhé!', 'err');
+            }
+          }, 1500);
+        }
       } else {
         document.getElementById('coach-placeholder').classList.remove('hidden');
         document.getElementById('coach-ph-icon').textContent = '🎙️';
@@ -2383,8 +2471,8 @@ Transcript: ${text.slice(0, 6000)}`;
         document.getElementById('coach-rec-badge').classList.add('hidden');
         stopCoachTracks();
 
-        const finalMime = (coachRecorder.mimeType || mimeType || (isVideo ? 'video/webm' : 'audio/webm')).split(';')[0];
-        coachBlob = new Blob(coachChunks, { type: finalMime });
+        const rawMime = coachRecorder.mimeType || mimeType || (isVideo ? 'video/webm' : 'audio/webm');
+        coachBlob = new Blob(coachChunks, { type: rawMime.split(';')[0] });
         loadCoachBlobPreview(coachBlob);
 
         recBtn.textContent = isVideo ? '● Quay lại' : '● Ghi lại';
@@ -2405,7 +2493,7 @@ Transcript: ${text.slice(0, 6000)}`;
 
       recBtn.textContent = '⏹ Dừng & Xem lại';
       recBtn.className = 'flex-1 py-2.5 px-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-sm transition-all';
-      document.getElementById('coach-status').classList.add('hidden');
+      if (!isVideo) document.getElementById('coach-status').classList.add('hidden');
     } catch (err) {
       stopCoachTracks();
       let friendly = err.message || String(err);
@@ -2430,6 +2518,7 @@ Transcript: ${text.slice(0, 6000)}`;
 
     if (isVid) {
       pv.src = coachObjectUrl;
+      pv.load();
       pv.classList.remove('hidden');
       pa.classList.add('hidden');
       ph.classList.add('hidden');

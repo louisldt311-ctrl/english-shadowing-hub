@@ -624,24 +624,257 @@
 
     panel.innerHTML = lines.map((line, i) => `
       <div class="transcript-line flex items-start gap-2.5 px-2.5 py-2 rounded-xl" data-idx="${i}">
-        ${line.time !== null && line.time !== undefined ? `
-          <div class="flex flex-col items-center gap-1 flex-none pt-0.5">
+        <div class="flex flex-col items-center gap-1 flex-none pt-0.5 min-w-[42px]">
+          ${line.time !== null && line.time !== undefined ? `
             <button onclick="jumpToLine(${i})" title="Tua tới ${formatTime(line.time)}"
               class="text-[11px] font-mono font-semibold px-1.5 py-0.5 rounded bg-slate-100 dark:bg-slate-800 hover:bg-indigo-600 hover:text-white text-slate-600 dark:text-slate-300 transition-colors">
               ${formatTime(line.time)}
             </button>
-            <button onclick="toggleLoopLine(${i})" title="Lặp câu này để Shadowing"
-              class="text-[11px] text-slate-400 hover:text-amber-500 transition-colors leading-none">🔁</button>
+          ` : ''}
+          <div class="flex items-center gap-1">
+            ${line.time !== null && line.time !== undefined ? `
+              <button onclick="toggleLoopLine(${i})" title="Lặp câu này để Shadowing"
+                class="text-[11px] text-slate-400 hover:text-amber-500 transition-colors leading-none">🔁</button>
+            ` : ''}
+            <button id="line-mic-${i}" onclick="toggleLineRecord(${i})" title="Ghi âm đọc câu này để chấm phát âm"
+              class="text-[12px] px-1 py-0.5 rounded hover:bg-rose-100 dark:hover:bg-rose-950/60 text-slate-500 hover:text-rose-600 transition-colors leading-none">🎙️</button>
           </div>
-        ` : ''}
-        <div class="flex-1 space-y-1">
+        </div>
+        <div class="flex-1 space-y-1 min-w-0">
           <p class="text-[15px] leading-relaxed">${renderMaskedLine(line.text, i)}</p>
           ${line.vi ? `<p class="inline-vi-text ${showInlineVi ? '' : 'hidden'} text-xs sm:text-[13px] text-emerald-700 dark:text-emerald-400 bg-emerald-50/70 dark:bg-emerald-950/30 px-2.5 py-1 rounded-lg">${escapeHtml(line.vi)}</p>` : ''}
+          <div id="line-fb-${i}" class="hidden mt-1.5"></div>
         </div>
       </div>
     `).join('');
 
     bindPeekHandlers(panel);
+  }
+
+  // --- Inline Per-Line Shadowing Recorder & Pronunciation Feedback (v3.8) ---
+  let lineRec = null;
+  let lineRecStream = null;
+  let lineRecChunks = [];
+  let lineRecIdx = -1;
+  let lineAudioUrls = {};
+
+  function stopLineRecorderStream() {
+    if (lineRecStream) {
+      lineRecStream.getTracks().forEach(t => t.stop());
+      lineRecStream = null;
+    }
+  }
+
+  function resetLineMicBtn(idx) {
+    const b = document.getElementById(`line-mic-${idx}`);
+    if (!b) return;
+    b.textContent = '🎙️';
+    b.className = 'text-[12px] px-1 py-0.5 rounded hover:bg-rose-100 dark:hover:bg-rose-950/60 text-slate-500 hover:text-rose-600 transition-colors leading-none';
+    b.title = 'Ghi âm đọc câu này để chấm phát âm';
+  }
+
+  window.closeLineFeedback = function (idx) {
+    const box = document.getElementById(`line-fb-${idx}`);
+    if (box) { box.classList.add('hidden'); box.innerHTML = ''; }
+  };
+
+  window.toggleLineRecord = async function (idx) {
+    const lesson = getLessonById(currentLessonId);
+    const targetLine = lesson?.lines?.[idx];
+    if (!targetLine) return;
+
+    // Stop if already recording this same line
+    if (lineRec && lineRec.state === 'recording' && lineRecIdx === idx) {
+      lineRec.stop();
+      return;
+    }
+    // If recording a different line, cancel it first
+    if (lineRec && lineRec.state === 'recording') {
+      const oldIdx = lineRecIdx;
+      lineRec.onstop = () => { stopLineRecorderStream(); resetLineMicBtn(oldIdx); };
+      lineRec.stop();
+    }
+
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return showToast('⚠️ Hãy mở trang bằng https:// để dùng micro!');
+    }
+
+    // Pause YouTube/audio while recording so mic only captures user's voice
+    if (ytPlayer && typeof ytPlayer.pauseVideo === 'function') ytPlayer.pauseVideo();
+    if (audioEl && !audioEl.paused) audioEl.pause();
+
+    const fbBox = document.getElementById(`line-fb-${idx}`);
+    const micBtn = document.getElementById(`line-mic-${idx}`);
+    try {
+      lineRecStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+      const mimeType = pickSupportedMime(false);
+      lineRecChunks = [];
+      lineRecIdx = idx;
+      try {
+        lineRec = mimeType ? new MediaRecorder(lineRecStream, { mimeType, audioBitsPerSecond: 48000 }) : new MediaRecorder(lineRecStream);
+      } catch {
+        lineRec = mimeType ? new MediaRecorder(lineRecStream, { mimeType }) : new MediaRecorder(lineRecStream);
+      }
+
+      lineRec.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) lineRecChunks.push(ev.data);
+      };
+
+      lineRec.onstop = async () => {
+        stopLineRecorderStream();
+        resetLineMicBtn(idx);
+        const finalMime = (lineRec.mimeType || mimeType || 'audio/webm').split(';')[0];
+        const blob = new Blob(lineRecChunks, { type: finalMime });
+        lineRec = null;
+        lineRecIdx = -1;
+        if (blob.size < 800) {
+          showToast('Bản ghi quá ngắn — hãy bấm giữ/nói trọn câu nhé!');
+          return;
+        }
+        await evaluateLinePronunciation(idx, targetLine.text, blob);
+      };
+
+      lineRec.start(250);
+      if (micBtn) {
+        micBtn.textContent = '⏹';
+        micBtn.className = 'text-[12px] px-1.5 py-0.5 rounded bg-rose-600 text-white animate-pulse leading-none';
+        micBtn.title = 'Bấm để dừng & chấm phát âm ngay';
+      }
+      if (fbBox) {
+        fbBox.classList.remove('hidden');
+        fbBox.innerHTML = `<div class="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 font-semibold flex items-center justify-between gap-2">
+          <span>🔴 Đang ghi âm… đọc xong câu này bấm ⏹ để chấm phát âm!</span>
+          <button onclick="toggleLineRecord(${idx})" class="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold">⏹ Dừng</button>
+        </div>`;
+      }
+    } catch (err) {
+      stopLineRecorderStream();
+      resetLineMicBtn(idx);
+      showToast(`❌ Không mở được mic: ${err.name === 'NotAllowedError' ? 'Hãy cho phép quyền Micro trên thanh địa chỉ!' : err.message}`);
+    }
+  };
+
+  async function evaluateLinePronunciation(idx, targetText, blob) {
+    const fbBox = document.getElementById(`line-fb-${idx}`);
+    if (!fbBox) return;
+
+    const apiKey = getGeminiKey();
+    if (!apiKey) {
+      openSettingsModal();
+      showToast('Hãy cài Gemini API Key trước để chấm phát âm từng câu!');
+      fbBox.classList.add('hidden');
+      return;
+    }
+
+    if (lineAudioUrls[idx]) URL.revokeObjectURL(lineAudioUrls[idx]);
+    lineAudioUrls[idx] = URL.createObjectURL(blob);
+    const audioUrl = lineAudioUrls[idx];
+
+    fbBox.classList.remove('hidden');
+    fbBox.innerHTML = `<div class="p-2.5 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/60 text-xs text-amber-800 dark:text-amber-200 font-medium">⏳ Gemini đang nghe & soi phát âm từng từ…</div>`;
+
+    try {
+      const b64 = await blobToBase64(blob);
+      const cleanMime = (blob.type || 'audio/webm').split(';')[0];
+      const prompt = `You are a sharp English pronunciation coach for a Vietnamese learner shadowing ONE sentence.
+Target sentence: "${targetText}"
+
+Listen carefully to the learner's audio and evaluate:
+1. score: number string out of 10 (e.g. "8.5/10").
+2. heard: exact transcription of what the learner actually pronounced.
+3. verdict: short encouraging Vietnamese feedback (1-2 sentences, mention intonation/stress/ending sounds).
+4. wordFixes: array of ONLY words that were mispronounced, skipped, or sounded unclear (empty array if great!):
+   - word: target English word
+   - heard: how it sounded
+   - ipa: accurate /IPA/
+   - tip: short Vietnamese fix tip (ending sound, vowel length, stress...).`;
+
+      const schema = {
+        type: 'OBJECT',
+        required: ['score', 'heard', 'verdict', 'wordFixes'],
+        properties: {
+          score: { type: 'STRING' },
+          heard: { type: 'STRING' },
+          verdict: { type: 'STRING' },
+          wordFixes: {
+            type: 'ARRAY',
+            items: {
+              type: 'OBJECT',
+              required: ['word', 'heard', 'ipa', 'tip'],
+              properties: {
+                word: { type: 'STRING' },
+                heard: { type: 'STRING' },
+                ipa: { type: 'STRING' },
+                tip: { type: 'STRING' }
+              }
+            }
+          }
+        }
+      };
+
+      const body = JSON.stringify({
+        contents: [{ parts: [{ inlineData: { mimeType: cleanMime, data: b64 } }, { text: prompt }] }],
+        generationConfig: { responseMimeType: 'application/json', responseSchema: schema, temperature: 0.2 }
+      });
+
+      const candidates = [...new Set(['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', getGeminiModel(), 'gemini-3.5-flash'])];
+      let resData = null, lastErr = null;
+      for (const m of candidates) {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`, {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, body
+        });
+        const j = await res.json().catch(() => ({}));
+        if (res.ok) { resData = j; recordTokenUsage('Chấm câu Shadowing', m, j?.usageMetadata); break; }
+        lastErr = new Error(j?.error?.message || `HTTP ${res.status}`);
+        if (res.status === 401 || res.status === 403) throw lastErr;
+      }
+      if (!resData) throw lastErr || new Error('Không kết nối được Gemini.');
+
+      const raw = resData?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('') || '';
+      const r = extractJsonFromText(raw);
+      const numScore = parseFloat(r.score) || 0;
+      const badgeCls = numScore >= 8 ? 'bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-400/40'
+        : numScore >= 6 ? 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-400/40'
+        : 'bg-rose-500/20 text-rose-700 dark:text-rose-300 border-rose-400/40';
+
+      const fixes = Array.isArray(r.wordFixes) ? r.wordFixes : [];
+      fbBox.innerHTML = `
+        <div class="p-3 rounded-xl bg-white/80 dark:bg-slate-900/90 border border-amber-300/35 space-y-2 text-xs shadow-sm">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-full font-extrabold border ${badgeCls}">${escapeHtml(r.score)}</span>
+              <span class="text-slate-600 dark:text-slate-300 font-medium">${escapeHtml(r.verdict)}</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+              <button onclick="toggleLineRecord(${idx})" class="text-[11px] font-semibold px-2 py-0.5 rounded-lg bg-slate-100 dark:bg-slate-800 hover:bg-rose-100 text-rose-600 dark:text-rose-300">🎙️ Đọc lại</button>
+              <button onclick="closeLineFeedback(${idx})" class="text-slate-400 hover:text-slate-200 px-1">✕</button>
+            </div>
+          </div>
+          <audio src="${audioUrl}" controls class="w-full h-8"></audio>
+          ${r.heard ? `<p class="text-[11px] text-slate-500 dark:text-slate-400"><strong>Máy nghe được:</strong> <span class="italic">"${escapeHtml(r.heard)}"</span></p>` : ''}
+          ${fixes.length ? `
+            <div class="space-y-1 pt-1">
+              ${fixes.map(f => `
+                <div class="flex items-start justify-between gap-2 p-2 rounded-lg bg-rose-50/70 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/50">
+                  <div>
+                    <strong class="text-rose-700 dark:text-rose-300">${escapeHtml(f.word)}</strong>
+                    <span class="text-slate-400"> (nghe: "${escapeHtml(f.heard)}")</span>
+                    <span class="font-mono text-indigo-600 dark:text-amber-300 ml-1">${escapeHtml(f.ipa)}</span>
+                    <p class="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">${escapeHtml(f.tip)}</p>
+                  </div>
+                  <button data-word="${escapeHtml(f.word)}" onclick="speakWord(this.dataset.word)" class="flex-none text-sm hover:scale-110 transition-transform" title="Nghe phát âm chuẩn">🔊</button>
+                </div>
+              `).join('')}
+            </div>
+          ` : `<p class="text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">✅ Phát âm rõ ràng, chuẩn xác cả câu!</p>`}
+        </div>
+      `;
+    } catch (err) {
+      fbBox.innerHTML = `<div class="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900 text-xs text-rose-700 dark:text-rose-300 flex items-center justify-between gap-2">
+        <span>❌ Lỗi chấm: ${escapeHtml(err.message)}</span>
+        <button onclick="closeLineFeedback(${idx})" class="px-1.5">✕</button>
+      </div>`;
+    }
   }
 
   // --- Vietnamese Translation + Critical Analysis Panel ---

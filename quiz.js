@@ -20,6 +20,8 @@
   let gradedMap = {};   // { [lessonId]: true/false }
   let hintMap = {};     // { [lessonId]: { [idx]: true } }
   let slowMode = false;
+  let blindCloze = false;
+  let difficulty = localStorage.getItem('sh_quiz_diff_v1') || 'hard'; // 'std' | 'hard' | 'pro'
   let generating = false;
 
   function loadJSON(k, fb) {
@@ -87,46 +89,71 @@
     synth.speak(u);
   }
 
+  const DIFF_LABELS = {
+    std: 'B1–B2 (Khởi động)',
+    hard: 'B2–C1 (Chuẩn TOEFL/TOEIC)',
+    pro: 'C1–C2 (Hardcore 900+)'
+  };
+
   async function callGeminiQuiz(transcript, title) {
     const key = getKey();
     if (!key) throw new Error('NO_KEY');
 
-    const prompt = `You are a senior TOEFL & TOEIC test designer. Based ONLY on the English video transcript below ("${title}"), create a practical English proficiency test in STRICT JSON format (no markdown fences, no commentary).
+    const diffInstructions = difficulty === 'pro'
+      ? `DIFFICULTY: C1-C2 HARDCORE (TOEIC 900+ / TOEFL iBT 105+).
+- Make distractors VERY subtle and tempting (half-true statements, scope shifts, opposite nuance, extreme adverbs like "exclusively/merely/inevitably").
+- NEVER copy verbatim phrases from the transcript into the correct MCQ option — always PARAPHRASE heavily.
+- Include at least 1 "Which of the following is NOT supported..." or "Why does the speaker mention X?" (rhetorical purpose) question.
+- For Listening Cloze: blank high-level collocations, idioms, adverbs, or precise business/academic terms (2 words allowed when meaningful).
+- For TOEIC Part 5: test near-synonyms, subtle prepositions, word families, reduced clauses, or advanced grammar traps.`
+      : difficulty === 'std'
+      ? `DIFFICULTY: B1-B2 STANDARD (TOEIC 600-750). Clear comprehension questions with fair distractors and key everyday/business vocabulary blanks.`
+      : `DIFFICULTY: B2-C1 REAL EXAM (TOEIC 800-880 / TOEFL iBT 90-100).
+- Distractors MUST be plausible — avoid obvious joke/irrelevant options.
+- Correct MCQ answers should PARAPHRASE the transcript rather than copying verbatim wording.
+- Include 1 Inference / Attitude question and 1 Rhetorical Purpose or Vocabulary-in-context question (using synonyms).
+- For Listening Cloze: blank non-trivial content words, phrasal verbs, or business/academic terms (never articles/pronouns/basic verbs).
+- For TOEIC Part 5: use word-family / near-synonym / collocation distractors (e.g., all 4 look grammatically tempting).`;
+
+    const prompt = `You are a strict senior TOEFL iBT & TOEIC exam writer. Based ONLY on the English video transcript below ("${title}"), design a rigorous English proficiency test in STRICT JSON format (no markdown fences, no commentary).
+
+${diffInstructions}
 
 Return EXACTLY this JSON schema:
 {
+  "difficulty": "${difficulty}",
   "cloze": [
     {
-      "sentence": "Full original sentence with ____ replacing ONE key word or short phrase (max 2 words).",
+      "sentence": "Full original sentence with ____ replacing ONE challenging word or 2-word collocation.",
       "fullSentence": "The exact complete sentence for audio playback.",
       "answer": "the exact missing word/phrase",
-      "viHint": "Short Vietnamese clue of meaning (without revealing the English spelling)",
-      "explain": "Short Vietnamese explanation of meaning/usage in this sentence."
+      "viHint": "Short Vietnamese clue of meaning (never reveal English spelling)",
+      "explain": "Short Vietnamese explanation of nuance/usage in this sentence."
     }
   ],
   "mcq": [
     {
-      "skill": "Main Idea | Detail | Inference | Vocabulary",
-      "question": "Clear TOEFL/TOEIC style question in English.",
+      "skill": "Main Idea | Inference | Purpose | Detail | EXCEPT | Vocabulary",
+      "question": "Rigorous TOEFL/TOEIC style question in English.",
       "options": ["Option A", "Option B", "Option C", "Option D"],
       "answer": 0,
-      "explain": "Concise Vietnamese explanation of why the answer is right and others are wrong."
+      "explain": "Concise Vietnamese explanation: why the right option works AND why the trickiest distractor fails."
     }
   ],
   "part5": [
     {
-      "sentence": "TOEIC Part 5 style sentence with ____ testing vocabulary/collocation/grammar from the video.",
+      "sentence": "TOEIC Part 5 style sentence with ____ testing nuance, collocation, or grammar related to the video's language.",
       "options": ["word1", "word2", "word3", "word4"],
       "answer": 0,
-      "explain": "Concise Vietnamese grammar/vocabulary explanation."
+      "explain": "Concise Vietnamese explanation distinguishing the correct option from the other 3."
     }
   ]
 }
 
 Requirements:
-- "cloze": EXACTLY 4 items (good listening challenge — avoid blanking trivial words like "the/is/and").
-- "mcq": EXACTLY 4 items (1 Main Idea, 1 Detail, 1 Inference, 1 Vocabulary-in-context), each with 4 distinct options, "answer" is 0-3 index.
-- "part5": EXACTLY 3 items (TOEIC Part 5 sentence completion), each with 4 distinct options, "answer" is 0-3 index.
+- "cloze": EXACTLY 4 items.
+- "mcq": EXACTLY 4 items, randomize which index (0-3) holds the correct answer.
+- "part5": EXACTLY 3 items, randomize which index (0-3) holds the correct answer.
 
 TRANSCRIPT:
 ${transcript.slice(0, 14000)}`;
@@ -192,9 +219,19 @@ ${transcript.slice(0, 14000)}`;
     return { right, total, pct: total ? Math.round((right / total) * 100) : 0 };
   }
 
-  function bandLabel(pct) {
-    if (pct >= 85) return { text: 'Xuất sắc (C1/TOEIC 850+)', cls: 'text-emerald-600 dark:text-emerald-300' };
-    if (pct >= 65) return { text: 'Khá tốt (B2/TOEIC 650+)', cls: 'text-amber-600 dark:text-amber-300' };
+  function bandLabel(pct, diff) {
+    if (diff === 'pro') {
+      if (pct >= 85) return { text: 'Đỉnh cao! (C1–C2 / TOEIC 900+)', cls: 'text-emerald-600 dark:text-emerald-300' };
+      if (pct >= 65) return { text: 'Chắc tay (B2+ / TOEIC 800–880)', cls: 'text-amber-600 dark:text-amber-300' };
+      return { text: 'Đề Hardcore khó thật — xem kỹ giải thích nhé!', cls: 'text-rose-600 dark:text-rose-300' };
+    }
+    if (diff === 'std') {
+      if (pct >= 85) return { text: 'Nắm rất chắc mức khởi động (B1–B2) — thử nâng độ khó!', cls: 'text-emerald-600 dark:text-emerald-300' };
+      if (pct >= 65) return { text: 'Ổn áp (B1+) — ôn thêm vài câu sai nhé', cls: 'text-amber-600 dark:text-amber-300' };
+      return { text: 'Cần nghe & ôn lại bài này', cls: 'text-rose-600 dark:text-rose-300' };
+    }
+    if (pct >= 85) return { text: 'Rất vững (B2–C1) — sẵn sàng lên Hardcore 900+!', cls: 'text-emerald-600 dark:text-emerald-300' };
+    if (pct >= 65) return { text: 'Khá tốt (B2 / TOEIC 700–800)', cls: 'text-amber-600 dark:text-amber-300' };
     return { text: 'Cần nghe & ôn lại bài này', cls: 'text-rose-600 dark:text-rose-300' };
   }
 
@@ -236,12 +273,20 @@ ${transcript.slice(0, 14000)}`;
               Từ clip <strong>“${esc(lesson.title || 'bài hiện tại')}”</strong>, Gemini sẽ tạo bộ đề <strong>11 câu</strong> gồm: Nghe điền chỗ trống, Trắc nghiệm hiểu ý/suy luận &amp; TOEIC Part 5 — lưu sẵn không tốn lại token!
             </p>
           </div>
+          <div class="flex flex-wrap items-center justify-center gap-1.5">
+            ${['std','hard','pro'].map(d => `<button data-diff="${d}" class="qz-diff px-3 py-1 rounded-full text-[11px] font-bold border transition-all ${difficulty === d ? 'border-amber-400 bg-amber-400/20 text-amber-800 dark:text-amber-200' : 'border-slate-200 dark:border-slate-700 text-slate-500'}">${DIFF_LABELS[d]}</button>`).join('')}
+          </div>
           ${transcript ? `
             <button id="qz-gen-btn" class="btn-scarf px-6 py-2.5 rounded-full text-xs sm:text-sm font-bold">✨ Tạo bài kiểm tra ngay (11 câu)</button>
           ` : `
             <p class="text-xs text-rose-500 font-semibold">Bài này chưa có nội dung Transcript để tạo đề.</p>
           `}
         </div>`;
+      panel.querySelectorAll('.qz-diff').forEach(b => b.addEventListener('click', () => {
+        difficulty = b.dataset.diff;
+        localStorage.setItem('sh_quiz_diff_v1', difficulty);
+        renderQuiz();
+      }));
       panel.querySelector('#qz-gen-btn')?.addEventListener('click', () => generateForLesson(lesson));
       return;
     }
@@ -250,7 +295,7 @@ ${transcript.slice(0, 14000)}`;
     const isGraded = Boolean(gradedMap[lesson.id]);
     const hints = hintMap[lesson.id] || {};
     const score = isGraded ? computeScore(lesson.id, quiz) : null;
-    const band = score ? bandLabel(score.pct) : null;
+    const band = score ? bandLabel(score.pct, quiz.difficulty || 'hard') : null;
 
     const clozeHtml = (quiz.cloze || []).map((it, i) => {
       const val = ans.cloze[i] || '';
@@ -263,7 +308,7 @@ ${transcript.slice(0, 14000)}`;
         <div class="p-4 rounded-xl border ${borderCls} space-y-2">
           <div class="flex items-start justify-between gap-2">
             <p class="text-xs sm:text-sm font-semibold text-slate-800 dark:text-slate-100 leading-relaxed">
-              <span class="text-indigo-600 dark:text-amber-300 font-bold mr-1">${i + 1}.</span>${esc(it.sentence)}
+              <span class="text-indigo-600 dark:text-amber-300 font-bold mr-1">${i + 1}.</span>${blindCloze && !isGraded ? '<em class="text-slate-400">(Đang bật Nghe mù — bấm 🔊 để nghe câu rồi gõ từ còn thiếu!)</em>' : esc(it.sentence)}
             </p>
             <button data-say="${esc(it.fullSentence || it.sentence)}" class="qz-say px-2.5 py-1 rounded-lg text-xs font-bold border border-indigo-200 dark:border-indigo-700 bg-indigo-50 dark:bg-indigo-900/40 text-indigo-700 dark:text-indigo-200 flex-none">🔊 Nghe</button>
           </div>
@@ -323,6 +368,10 @@ ${transcript.slice(0, 14000)}`;
             <p class="text-[11px] text-slate-500 dark:text-slate-400">Nghe điền từ + Hiểu ý/Suy luận + TOEIC Part 5 • Đã lưu trên máy</p>
           </div>
           <div class="flex flex-wrap items-center gap-1.5">
+            <select id="qz-diff-sel" class="px-2 py-1 rounded-lg text-[11px] font-bold bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 outline-none">
+              ${['std','hard','pro'].map(d => `<option value="${d}" ${difficulty === d ? 'selected' : ''}>${DIFF_LABELS[d]}</option>`).join('')}
+            </select>
+            <button id="qz-blind" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border ${blindCloze ? 'border-indigo-400 bg-indigo-50 dark:bg-indigo-950/40 text-indigo-600 dark:text-indigo-300' : 'border-slate-200 dark:border-slate-700'}">🙈 ${blindCloze ? 'Nghe mù: BẬT' : 'Nghe mù'}</button>
             <button id="qz-slow" class="px-2.5 py-1 rounded-lg text-[11px] font-bold border ${slowMode ? 'border-rose-400 bg-rose-50 dark:bg-rose-950/40 text-rose-600 dark:text-rose-300' : 'border-slate-200 dark:border-slate-700'}">🐢 ${slowMode ? '0.76x' : '1x'}</button>
             <button id="qz-regen" class="px-2.5 py-1 rounded-lg text-[11px] font-semibold border border-slate-200 dark:border-slate-700 hover:bg-slate-100 dark:hover:bg-slate-800">✨ Đề mới</button>
           </div>
@@ -376,6 +425,11 @@ ${transcript.slice(0, 14000)}`;
       ensureAnswerBucket(lesson.id)[b.dataset.sec][Number(b.dataset.qi)] = Number(b.dataset.oi);
       renderQuiz();
     }));
+    panel.querySelector('#qz-diff-sel')?.addEventListener('change', e => {
+      difficulty = e.target.value;
+      localStorage.setItem('sh_quiz_diff_v1', difficulty);
+    });
+    panel.querySelector('#qz-blind')?.addEventListener('click', () => { blindCloze = !blindCloze; renderQuiz(); });
     panel.querySelector('#qz-slow').addEventListener('click', () => { slowMode = !slowMode; renderQuiz(); });
     panel.querySelector('#qz-regen').addEventListener('click', () => generateForLesson(lesson));
     panel.querySelector('#qz-reset').addEventListener('click', () => {

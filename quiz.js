@@ -235,6 +235,25 @@ ${transcript.slice(0, 14000)}`;
     return { text: 'Cần nghe & ôn lại bài này', cls: 'text-rose-600 dark:text-rose-300' };
   }
 
+  function getTranscriptFp(lesson, transcript) {
+    const s = `${lesson?.videoId || ''}|${transcript.length}|${transcript.slice(0, 240)}|${transcript.slice(-120)}`;
+    let h = 2166136261;
+    for (let i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36);
+  }
+
+  function clearQuizForLesson(lessonId) {
+    if (!lessonId) return;
+    delete quizBank[lessonId];
+    delete answers[lessonId];
+    delete gradedMap[lessonId];
+    delete hintMap[lessonId];
+    saveBank();
+  }
+
   function renderQuiz() {
     const panel = document.getElementById('quiz-panel');
     if (!panel) return;
@@ -251,7 +270,18 @@ ${transcript.slice(0, 14000)}`;
     }
 
     const transcript = getLessonTranscript(lesson);
-    const quiz = quizBank[lesson.id];
+    const curFp = getTranscriptFp(lesson, transcript);
+    let quiz = quizBank[lesson.id];
+    // Auto-invalidate stale quiz if lesson video/transcript changed!
+    if (quiz && quiz._fp && quiz._fp !== curFp) {
+      clearQuizForLesson(lesson.id);
+      quiz = null;
+    }
+    // Also detect legacy quizzes (created before _fp existed) whose video/clip was updated
+    if (quiz && !quiz._fp) {
+      quiz._fp = curFp;
+      saveBank();
+    }
 
     if (generating) {
       panel.innerHTML = `
@@ -457,6 +487,7 @@ ${transcript.slice(0, 14000)}`;
     renderQuiz();
     try {
       const quiz = await callGeminiQuiz(transcript, lesson.title || 'English Clip');
+      quiz._fp = getTranscriptFp(lesson, transcript);
       quizBank[lesson.id] = quiz;
       delete answers[lesson.id];
       delete gradedMap[lesson.id];
@@ -470,5 +501,6 @@ ${transcript.slice(0, 14000)}`;
     }
   }
 
+  window.invalidateLessonQuiz = clearQuizForLesson;
   window.renderLessonQuiz = renderQuiz;
 })();

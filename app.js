@@ -1988,6 +1988,7 @@ Return ONLY valid JSON matching the schema:
     if (editingLessonId) {
       const idx = customLessons.findIndex(l => l.id === editingLessonId);
       if (idx !== -1) customLessons[idx] = lessonObj;
+      if (typeof window.invalidateLessonQuiz === 'function') window.invalidateLessonQuiz(editingLessonId);
     } else {
       customLessons.unshift(lessonObj);
     }
@@ -2005,6 +2006,7 @@ Return ONLY valid JSON matching the schema:
     if (!lesson) return;
     if (!confirm(`Xóa "${lesson.title}" khỏi thư viện?`)) return;
     customLessons = customLessons.filter(l => l.id !== currentLessonId);
+    if (typeof window.invalidateLessonQuiz === 'function') window.invalidateLessonQuiz(currentLessonId);
     saveJSON(STORAGE_KEYS.customLessons, customLessons);
     selectLesson(customLessons[0]?.id || '');
     showToast('Đã xóa bài học.');

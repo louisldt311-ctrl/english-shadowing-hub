@@ -292,6 +292,7 @@
                 <button onclick="switchTab('vocab')" id="tab-vocab" class="tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1">
                   📚 Từ vựng <span id="vocab-tab-count" class="px-1.5 py-0.5 text-[10px] rounded-full bg-indigo-100 dark:bg-indigo-900/60 text-indigo-700 dark:text-indigo-300">0</span>
                 </button>
+                <button onclick="switchTab('quiz')" id="tab-quiz" class="tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all flex items-center gap-1">🎯 Quiz TOEFL/TOEIC</button>
               </div>
               <span class="hidden sm:inline text-[11px] text-slate-400 whitespace-nowrap">Bôi đen chữ → Dịch & Lưu từ</span>
             </div>
@@ -317,6 +318,9 @@
 
             <!-- Mindmap Panel -->
             <div id="mindmap-panel" class="hidden space-y-4"></div>
+
+            <!-- TOEFL / TOEIC Quiz Panel -->
+            <div id="quiz-panel" class="hidden space-y-4"></div>
 
             <!-- Vocab Panel -->
             <div id="vocab-panel" class="hidden bg-white dark:bg-slate-900 rounded-2xl border border-slate-200 dark:border-slate-800 shadow-sm p-4 sm:p-5 space-y-4">
@@ -821,6 +825,7 @@
   <script src="https://www.youtube.com/iframe_api"></script>
   <script src="passcode.js?v=1"></script>
   <script src="data.js?v=3.9"></script>
-  <script src="app.js?v=3.9"></script>
+  <script src="app.js?v=4.0"></script>
+  <script src="quiz.js?v=1"></script>
 </body>
 </html>

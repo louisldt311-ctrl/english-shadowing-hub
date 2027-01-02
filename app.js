@@ -276,21 +276,22 @@
     bd.classList.toggle('hidden', !open);
   };
 
-  // --- Tabs (Transcript / Analysis / Mindmap / Vocab) ---
+  // --- Tabs (Transcript / Analysis / Mindmap / Vocab / Quiz) ---
   window.switchTab = function (tab) {
     currentTab = tab;
     const panels = {
       transcript: document.getElementById('transcript-panel'),
       analysis: document.getElementById('analysis-panel'),
       mindmap: document.getElementById('mindmap-panel'),
-      vocab: document.getElementById('vocab-panel')
+      vocab: document.getElementById('vocab-panel'),
+      quiz: document.getElementById('quiz-panel')
     };
     Object.entries(panels).forEach(([k, el]) => {
       if (el) el.classList.toggle('hidden', k !== tab);
     });
     document.getElementById('recall-strip').classList.toggle('hidden', tab !== 'transcript');
 
-    ['transcript', 'analysis', 'mindmap', 'vocab'].forEach(k => {
+    ['transcript', 'analysis', 'mindmap', 'vocab', 'quiz'].forEach(k => {
       const btn = document.getElementById(`tab-${k}`);
       if (!btn) return;
       const active = k === tab;
@@ -298,6 +299,7 @@
         ? 'tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all bg-slate-900 dark:bg-indigo-600 text-white shadow-sm flex items-center gap-1'
         : 'tab-btn px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-all text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-1';
     });
+    if (tab === 'quiz' && typeof window.renderLessonQuiz === 'function') window.renderLessonQuiz();
   };
 
   window.toggleInlineVi = function () {
